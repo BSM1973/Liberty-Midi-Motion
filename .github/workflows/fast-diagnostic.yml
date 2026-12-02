@@ -1,0 +1,65 @@
+name: Fast Diagnostic
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 18-23 2 12 *'
+    - cron: '0 0-7 3 12 *'
+permissions:
+  contents: read
+concurrency:
+  group: midi-motion-fast-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  window:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.guard.outputs.build }}
+    steps:
+      - id: guard
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" != schedule ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            now=$(date -u +%s)
+            start=$(date -u -d '2026-12-02 18:00:00' +%s)
+            end=$(date -u -d '2026-12-03 08:00:00' +%s)
+            if (( now >= start && now < end )); then
+              echo "build=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "build=false" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+  build:
+    needs: window
+    if: needs.window.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            name: macOS ARM64
+            arch: '-DCMAKE_OSX_ARCHITECTURES=arm64'
+          - os: windows-2022
+            name: Windows x64
+            arch: '-A x64'
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.arch }}
+      - name: Compile
+        run: cmake --build build --config Release --parallel 2
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: midi-motion-${{ matrix.os }}
+          path: build/LibertyMidiMotion_artefacts/Release/
+          if-no-files-found: error
