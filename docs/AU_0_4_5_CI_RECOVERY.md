@@ -1,0 +1,2 @@
+# v0.4.5 — AU CI discovery recovery
+Run 47132839245: Windows green; macOS compilation and all three CTest cases passed, signed bundle and target 13.0 verified. AU validation failed with -50 and component not found; exact registration cause not yet established. Candidate recovery installs signed AU to system Components directory on ephemeral macOS runner and waits for actual auval enumeration, then requires successful auval validation. Up to 60 seconds registration polling; report captured. No skip or relaxation of validation. No DSP, GUI, VST3 or version changes. Pending CI.

@@ -80,18 +80,30 @@ jobs:
           /usr/bin/vtool -show-build "$executable" | tee build/motion-ui-qa/au-build-target.txt
           grep -Eq 'minos[[:space:]]+13\.0([[:space:]]|$)' build/motion-ui-qa/au-build-target.txt
           /usr/bin/codesign --verify --deep --strict "$component"
-          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
-          /usr/bin/ditto "$component" "$HOME/Library/Audio/Plug-Ins/Components/Liberty MIDI Motion.component"
+          # Install in the system component directory on the ephemeral runner.
+          # Registration is asynchronous; wait for discovery before invoking validation.
+          installed="/Library/Audio/Plug-Ins/Components/Liberty MIDI Motion.component"
+          sudo mkdir -p /Library/Audio/Plug-Ins/Components
+          sudo /usr/bin/ditto "$component" "$installed"
+          /usr/bin/codesign --verify --deep --strict "$installed"
           killall AudioComponentRegistrar 2>/dev/null || true
-          for attempt in 1 2 3; do
-            if /usr/bin/auval -v aumi Lmmo Lbms > build/motion-ui-qa/au-validation.txt 2>&1; then
-              cat build/motion-ui-qa/au-validation.txt
-              exit 0
+          discovered=false
+          for attempt in {1..12}; do
+            /usr/bin/auval -a > build/motion-ui-qa/au-registration.txt 2>&1 || true
+            if grep -Eq 'aumi[[:space:]]+Lmmo[[:space:]]+Lbms' build/motion-ui-qa/au-registration.txt; then
+              discovered=true
+              break
             fi
-            cat build/motion-ui-qa/au-validation.txt
-            sleep 2
+            sleep 5
           done
-          exit 1
+          if [[ "$discovered" != true ]]; then
+            cat build/motion-ui-qa/au-registration.txt
+            echo "AU discovery failed after registration polling" >&2
+            exit 1
+          fi
+          /usr/bin/auval -v aumi Lmmo Lbms > build/motion-ui-qa/au-validation.txt 2>&1 || { cat build/motion-ui-qa/au-validation.txt; exit 1; }
+          cat build/motion-ui-qa/au-validation.txt
+          grep -F 'AU VALIDATION SUCCEEDED' build/motion-ui-qa/au-validation.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
