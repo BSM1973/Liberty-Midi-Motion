@@ -457,7 +457,7 @@ public:
 class MotionSeqCell final:public juce::TextButton
 {
 public:
-    int lane=0,value=0,low=0,high=100;bool stepEnabled=true,live=false;
+    int lane=0,value=0,low=0,high=100;bool stepEnabled=true,live=false;unsigned actual=0;
     std::function<void(int,bool)> adjust;
     std::function<void()> menu;
     int valueAt(int y)const noexcept
@@ -482,7 +482,7 @@ public:
         auto c=juce::Colour(colors[lane]).withAlpha(stepEnabled?1.0f:.34f);
         const float fraction=juce::jlimit(0.0f,1.0f,(value-low)/(float)std::max(1,high-low));
         g.setColour(c);
-        if(lane==1){const float y=graph.getBottom()-2-(graph.getHeight()-4)*fraction;g.fillRoundedRectangle((float)graph.getX(),y-1.5f,(float)graph.getWidth(),3,1);}
+        if(lane==1){g.setColour(juce::Colour(0xff34414d));g.drawHorizontalLine(graph.getCentreY(),(float)graph.getX(),(float)graph.getRight());const float y=graph.getBottom()-2-(graph.getHeight()-4)*fraction;g.setColour(c);g.fillRoundedRectangle((float)graph.getX(),y-1.5f,(float)graph.getWidth(),3,1);if(live&&(actual&(1u<<30))){g.setColour(juce::Colour(0xffeffcfd));g.fillEllipse((float)graph.getRight()-4,y-2,4,4);}}
         else if(lane==5){for(int n=0;n<4;++n){auto bar=graph.removeFromBottom(std::max(1,graph.getHeight()/(4-n))).reduced(1,0);g.setColour(n<value?c:juce::Colour(0xff202c38));g.fillRoundedRectangle(bar.toFloat().reduced(0,.5f),1);}}
         else{auto bar=graph.toFloat();const float h=std::max(1.0f,bar.getHeight()*fraction);bar=bar.removeFromBottom(h);g.setGradientFill(juce::ColourGradient(c,bar.getX(),bar.getY(),c.darker(.8f),bar.getX(),bar.getBottom(),false));g.fillRoundedRectangle(bar,2);}
         g.setColour(c);g.setFont(9.5f);g.drawFittedText(getButtonText(),label,juce::Justification::centred,1);
@@ -840,6 +840,16 @@ public:
             if(!motionCheckComboText(*box,report)||!motionCheckComboOptions(*box,report))return false;
         return motionCheckComboText(matrixSource,report)&&motionCheckComboOptions(matrixSource,report);
     }
+    bool qualifyLiveSeqPreset(juce::String& report)
+    {
+        const auto initial=snapshot();p.prepareToPlay(48000,256);p.setSync({true,12000,44,16});MotionSeqSettings v;v.enabled=true;v.steps[0].gate=100;p.setSeq(v);
+        juce::AudioBuffer<float> audio(1,256);juce::MidiBuffer midi;midi.addEvent(juce::MidiMessage::controllerEvent(2,64,127),0);midi.addEvent(juce::MidiMessage::noteOn(2,60,(juce::uint8)100),0);p.processBlock(audio,midi);
+        bool on=false;for(auto event:midi)on|=event.getMessage().isNoteOn()&&event.getMessage().getNoteNumber()==60;if(!on){report+="SEQ preset onset";return false;}
+        selectPreset(2);midi.clear();p.processBlock(audio,midi);
+        bool off=false,reset=false;for(auto event:midi){const auto m=event.getMessage();off|=m.isNoteOff()&&m.getNoteNumber()==60;reset|=m.isAllSoundOff()&&m.getChannel()==2;if(m.isNoteOn()){report+="SEQ preset unexpected onset";return false;}}
+        if(p.seqSettings().enabled||(!off&&!reset)||p.seqEngine.retainedKeys.load()!=0){report+="SEQ preset release";return false;}
+        apply(initial);undoHistory.clear();redoHistory.clear();timerCallback();return true;
+    }
     bool qualifyLiveArpPreset(juce::String& report)
     {
         const auto initial=snapshot();p.prepareToPlay(48000,256);p.setSync({true,12000,44,16});
@@ -1109,7 +1119,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.4.3",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.4.4",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -1271,7 +1281,9 @@ private:
             const auto st=v.steps[i];const bool live=v.enabled&&!p.performance.bypass.load()&&p.seqEngine.playingSlot.load()==v.slot&&p.seqEngine.playedStep.load()==i;
             const juce::String labels[]={st.on?"ON":"--",(st.pitch>0?"+":"")+juce::String(st.pitch),juce::String(st.velocity),juce::String(st.gate),juce::String(st.probability),"x"+juce::String(st.ratchet)};const int values[]={st.on?1:0,st.pitch,st.velocity,st.gate,st.probability,st.ratchet};
             const unsigned colours[]={0xff14545e,0xff235346,0xff164550,0xff655333,0xff423563,0xff6a3821};
-            for(int row=0;row<6;++row){auto& b=seqCells[row][i];b.value=values[row];b.stepEnabled=st.on;b.live=live;b.repaint();b.setButtonText(labels[row]);b.setColour(juce::TextButton::buttonColourId,juce::Colour(st.on?colours[row]:0xff202c38));b.setToggleState(live||(row==0&&st.on),juce::dontSendNotification);b.setVisible(show&&i<v.length);}
+            const auto heard=p.seqEngine.playingSlot.load()==v.slot?p.seqEngine.visualSteps[i].load(std::memory_order_acquire):0u;
+            seqCells[1][i].setTooltip((heard&(1u<<30))?tr("Note ARP/SEQ avant moteur global : ","Generated note before global engine: ")+noteName((int)(heard&127u)):tr("Intervalle en demi-tons","Interval in semitones"));
+            for(int row=0;row<6;++row){auto& b=seqCells[row][i];b.value=values[row];b.stepEnabled=st.on;b.live=live;b.actual=p.seqEngine.playingSlot.load()==v.slot?p.seqEngine.visualSteps[i].load(std::memory_order_acquire):0u;b.repaint();b.setButtonText(labels[row]);b.setColour(juce::TextButton::buttonColourId,juce::Colour(st.on?colours[row]:0xff202c38));b.setToggleState(live||(row==0&&st.on),juce::dontSendNotification);b.setVisible(show&&i<v.length);}
         }
     }
     void layoutSeq(juce::Rectangle<int> body)
@@ -1280,7 +1292,7 @@ private:
         auto tools=left.removeFromBottom(21);auto bank=left.removeFromBottom(20);bank.removeFromLeft(64);for(int i=0;i<16;++i)seqSlots[i].setBounds(bank.removeFromLeft(bank.getWidth()/(16-i)).reduced(1));
         auto amount=tools.removeFromRight(std::max(80,tools.getWidth()/6));amount.removeFromLeft(2);seqRandomAmount.setBounds(amount.reduced(1));for(int i=0;i<8;++i)seqTools[i].setBounds(tools.removeFromLeft(tools.getWidth()/(8-i)).reduced(1));
         auto top=left.removeFromTop(19);top.removeFromLeft(top.getWidth()/3);seqPrev.setBounds(top.removeFromLeft(22).reduced(1));seqReset.setBounds(top.removeFromRight(58).reduced(1));seqNext.setBounds(top.removeFromRight(22).reduced(1));seqName.setBounds(top.reduced(1));left.removeFromLeft(64);left.removeFromTop(13);
-        for(int row=0;row<6;++row){auto lane=left.removeFromTop(row==0?std::max(18,left.getHeight()/9):left.getHeight()/(6-row));for(int i=0;i<16;++i)seqCells[row][i].setBounds(lane.removeFromLeft(lane.getWidth()/(16-i)).reduced(1,2));}
+        for(int row=0;row<6;++row){auto lane=left.removeFromTop(row==0?std::max(18,left.getHeight()/9):row==1&&left.getHeight()>=230?left.getHeight()/3:left.getHeight()/(6-row));for(int i=0;i<16;++i)seqCells[row][i].setBounds(lane.removeFromLeft(lane.getWidth()/(16-i)).reduced(1,2));}
         right.removeFromTop(17);seqOn.setBounds(right.removeFromTop(20).reduced(1));right.removeFromTop(11);
         auto rates=right.removeFromTop(20);for(int i=0;i<4;++i)seqRates[i].setBounds(rates.removeFromLeft(rates.getWidth()/(4-i)).reduced(1));
         right.removeFromTop(11);auto dirs=right.removeFromTop(36);for(int row=0;row<2;++row){auto strip=dirs.removeFromTop(dirs.getHeight()/(2-row));for(int col=0;col<2;++col)seqDirections[row*2+col].setBounds(strip.removeFromLeft(strip.getWidth()/(2-col)).reduced(1));}
@@ -1290,11 +1302,12 @@ private:
     void drawSeq(juce::Graphics& g,juce::Rectangle<int> body)
     {
         auto right=body.removeFromRight(body.getWidth()*23/100);body.removeFromRight(4);panel(g,right);panel(g,body);
-        const auto v=p.seqSettings();auto left=body.reduced(5);left.removeFromBottom(21);auto bank=left.removeFromBottom(20);g.setFont(10);g.setColour(juce::Colour(0xffbba16d));g.drawFittedText("P"+juce::String(v.slot+1).paddedLeft('0',2)+" / 16",bank.removeFromLeft(64),juce::Justification::centredLeft,1);auto top=left.removeFromTop(19);homeTitle(g,top.removeFromLeft(top.getWidth()/3),tr(u8"\u00c9DITEUR DE PAS","STEP EDITOR"),v.enabled&&p.seqEngine.playingSlot.load()>=0&&p.seqEngine.playingSlot.load()!=v.slot?"*":juce::String(v.length));
+        const auto v=p.seqSettings();const int play=(v.enabled&&!p.performance.bypass.load()&&p.seqEngine.playingSlot.load()==v.slot)?p.seqEngine.playedStep.load():-1;auto left=body.reduced(5);left.removeFromBottom(21);auto bank=left.removeFromBottom(20);g.setFont(10);g.setColour(juce::Colour(0xffbba16d));g.drawFittedText("P"+juce::String(v.slot+1).paddedLeft('0',2)+" / 16",bank.removeFromLeft(64),juce::Justification::centredLeft,1);auto top=left.removeFromTop(19);homeTitle(g,top.removeFromLeft(top.getWidth()/3),tr(u8"\u00c9DITEUR DE PAS","STEP EDITOR"),v.enabled&&p.seqEngine.playingSlot.load()>=0&&p.seqEngine.playingSlot.load()!=v.slot?"*":juce::String(v.length));
         auto labels=left.removeFromLeft(64);labels.removeFromTop(13);auto numbers=left.removeFromTop(13);g.setFont(10);
-        for(int i=0;i<16;++i){auto n=numbers.removeFromLeft(numbers.getWidth()/(16-i));g.setColour(juce::Colour(i==p.seqEngine.playedStep.load()?0xff69e4e8:i%4==0?0xffd5b571:0xff81919f));g.drawFittedText(juce::String(i+1),n,juce::Justification::centred,1);}
+        for(int i=0;i<16;++i){auto n=numbers.removeFromLeft(numbers.getWidth()/(16-i));g.setColour(juce::Colour(i==play?0xff69e4e8:i%4==0?0xffd5b571:0xff81919f));g.drawFittedText(juce::String(i+1),n,juce::Justification::centred,1);}
+        if(play>=0&&play<v.length){const int x=left.getX()+left.getWidth()*play/16;const int w=left.getWidth()*(play+1)/16-left.getWidth()*play/16;g.setColour(juce::Colour(0xff32c5d5).withAlpha(.12f));g.fillRect(x,left.getY(),w,left.getHeight());}
         const char* fr[]={"PAS ON","HAUTEUR",u8"V\u00c9LOCIT\u00c9","GATE %","PROBA. %","RATCHET"};const char* en[]={"STEP ON","PITCH","VELOCITY","GATE %","PROB. %","RATCHET"};
-        for(int row=0;row<6;++row){auto l=labels.removeFromTop(row==0?std::max(18,labels.getHeight()/9):labels.getHeight()/(6-row));g.setColour(juce::Colour(0xffaebdc9));g.drawFittedText(tr(fr[row],en[row]),l.reduced(2),juce::Justification::centredLeft,1);}
+        for(int row=0;row<6;++row){auto l=labels.removeFromTop(row==0?std::max(18,labels.getHeight()/9):row==1&&labels.getHeight()>=230?labels.getHeight()/3:labels.getHeight()/(6-row));const unsigned laneColours[]={0xff32c5d5,0xff48d2a4,0xff32c5d5,0xffd5b571,0xffad86e5,0xffef945f};g.setColour(juce::Colour(laneColours[row]));g.fillRoundedRectangle((float)l.getX()+1,(float)l.getCentreY()-6,2,12,1);g.setColour(juce::Colour(0xffaebdc9));g.drawFittedText(tr(fr[row],en[row]),l.reduced(5,1),juce::Justification::centredLeft,1);}
         right=right.reduced(5);homeTitle(g,right.removeFromTop(17),tr(u8"S\u00c9QUENCEUR","SEQUENCER"));
         right.removeFromTop(20);g.setColour(juce::Colour(0xffaebdc9));g.drawFittedText(tr("DIVISION","RATE"),right.removeFromTop(11),juce::Justification::centredLeft,1);right.removeFromTop(20);
         g.drawFittedText(tr("DIRECTION","DIRECTION"),right.removeFromTop(11),juce::Justification::centredLeft,1);right.removeFromTop(36);

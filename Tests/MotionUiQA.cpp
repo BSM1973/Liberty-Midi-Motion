@@ -632,6 +632,50 @@ int main(int argc,char** argv)
             if(before!=1||after!=1||unit->playingSlot.load()!=1)return 200;
         }
     }
+    std::cerr<<"[NativeGeometry] SEQ sustain and root retention"<<std::endl;
+    {
+        auto unit=std::make_unique<MotionSeqEngine>();unit->prepare();MotionSeqSettings v;v.enabled=true;for(auto& step:v.steps)step.gate=50;
+        juce::MidiBuffer ev;ev.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);ev.addEvent(juce::MidiMessage::controllerEvent(2,64,127),0);ev.addEvent(juce::MidiMessage::noteOn(2,67,(juce::uint8)100),0);ev.addEvent(juce::MidiMessage::noteOff(2,67),10);
+        unit->process(ev,6000,48000,120,0,v,false,false);
+        if(unit->heldRoot.load()!=67||unit->retainedKeys.load()!=2)return 206;
+        for(auto event:ev)if(event.getMessage().isController()&&event.getMessage().getControllerNumber()==64)return 207;
+        ev.clear();ev.addEvent(juce::MidiMessage::controllerEvent(2,64,0),0);unit->process(ev,6000,48000,120,.25,v,false,false);
+        bool fallback=false;for(auto event:ev)fallback|=event.getMessage().isNoteOn()&&event.getMessage().getNoteNumber()==60&&event.getMessage().getChannel()==1;
+        if(!fallback||unit->retainedKeys.load()!=1)return 208;
+        const auto visual=unit->visualSteps[1].load();if(!(visual&(1u<<30))||(visual&127u)!=60||((visual>>7)&127u)!=100||((visual>>14)&127u)!=50)return 209;
+        ev.clear();ev.addEvent(juce::MidiMessage::controllerEvent(1,64,127),0);ev.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);ev.addEvent(juce::MidiMessage::noteOff(1,60),20);unit->process(ev,6000,48000,120,.5,v,false,false);
+        if(unit->retainedKeys.load()!=1)return 210;
+        ev.clear();ev.addEvent(juce::MidiMessage::noteOff(1,60),0);ev.addEvent(juce::MidiMessage::controllerEvent(1,121,0),0);unit->process(ev,6000,48000,120,.75,v,false,false);
+        if(unit->retainedKeys.load()!=0||unit->heldRoot.load()!=-1)return 211;
+        for(auto event:ev)if(event.getMessage().isNoteOn())return 212;
+    }
+    std::cerr<<"[NativeGeometry] SEQ 60-second combined endurance"<<std::endl;
+    juce::String seqEndurance="buffer_samples,simulated_seconds,blocks,mean_us,max_us,over_budget,note_on,note_off,slot_switches,remaining_voices\n";
+    for(int buffer:{32,64})
+    {
+        auto proc=std::make_unique<MotionProcessor>();proc->prepareToPlay(48000,buffer);proc->setSync({true,12000,44,16});
+        auto bank=motionDefaultSeqBank();for(int slot=0;slot<16;++slot){auto& p=bank[slot];p=MotionSeqSettings{};p.slot=slot;for(auto& step:p.steps){step.pitch=slot%12;step.ratchet=4;step.gate=50;}}
+        auto v=bank[0];v.enabled=true;proc->setSeqConfiguration(v,bank);
+        juce::AudioBuffer<float> audio(1,buffer);juce::MidiBuffer ev;ev.ensureSize(65536);
+        constexpr int duration=60*48000,bar=4*24000;int on=0,off=0,late=0,blocks=0,requested=0,switches=0,previous=0;double sum=0,peak=0;int sounding=-1;
+        for(int t=0;t<duration;t+=buffer)
+        {
+            const int desired=std::min(29,(t+12000)/bar)%16;if(desired!=requested){requested=desired;proc->selectSeqSlot(requested);}
+            ev.clear();if(t==0){ev.addEvent(juce::MidiMessage::controllerEvent(16,64,127),0);for(int ch=1;ch<=16;++ch)for(int note=36;note<68;++note)ev.addEvent(juce::MidiMessage::noteOn(ch,note,(juce::uint8)100),0);}
+            if(t==buffer)for(int ch=1;ch<=15;++ch)ev.addEvent(juce::MidiMessage::allNotesOff(ch),0);
+            if(t==buffer*2)for(int note=36;note<68;++note)ev.addEvent(juce::MidiMessage::noteOff(16,note),0);
+            auto begin=juce::Time::getMillisecondCounterHiRes();proc->processBlock(audio,ev);const double us=(juce::Time::getMillisecondCounterHiRes()-begin)*1000.0;sum+=us;peak=std::max(peak,us);if(us>buffer*1000000.0/48000)++late;++blocks;
+            const int playing=proc->seqEngine.playingSlot.load();if(playing!=previous){++switches;previous=playing;}
+            for(auto event:ev){const auto m=event.getMessage();if(!m.isNoteOnOrOff())continue;if(event.samplePosition<0||event.samplePosition>=buffer||m.getChannel()!=16)return 213;
+                if(m.isNoteOn()){const int phase=std::min(29,(t+event.samplePosition)/bar);if(sounding>=0||m.getNoteNumber()!=67+(phase%16)%12)return 214;sounding=m.getNoteNumber();++on;}
+                else{if(sounding!=m.getNoteNumber())return 215;sounding=-1;++off;}}
+        }
+        if(on!=1920||off!=1920||switches!=29||sounding>=0||proc->globalEngine.allocatedVoices()!=0||proc->seqEngine.retainedKeys.load()!=32)return 216;
+        ev.clear();ev.addEvent(juce::MidiMessage::controllerEvent(16,64,0),0);proc->processBlock(audio,ev);if(proc->seqEngine.retainedKeys.load()!=0||proc->globalEngine.allocatedVoices()!=0)return 217;
+        for(auto event:ev)if(event.getMessage().isNoteOn())return 218;
+        seqEndurance+=juce::String(buffer)+",60,"+juce::String(blocks)+","+juce::String(sum/blocks,3)+","+juce::String(peak,3)+","+juce::String(late)+","+juce::String(on)+","+juce::String(off)+","+juce::String(switches)+","+juce::String(proc->globalEngine.allocatedVoices())+"\n";
+    }
+    if(!dir.getChildFile("seq-endurance.csv").replaceWithText(seqEndurance))return 219;
     juce::String seqTiming="buffer_samples,blocks,mean_us,max_us,over_budget,note_on,note_off\n";
     for(int buffer:{32,64,128,256,512,1024,2048})
     {
@@ -669,6 +713,7 @@ int main(int argc,char** argv)
     {
         auto liveProcessor=std::make_unique<MotionProcessor>();
         auto liveEditor=std::make_unique<MotionEditor>(*liveProcessor,headerDirectory);
+        if(!liveEditor->qualifyLiveSeqPreset(workflowReport)){std::cerr<<workflowReport.toStdString();return 220;}
         if(!liveEditor->qualifyLiveArpPreset(workflowReport)){std::cerr<<workflowReport.toStdString();return 154;}
         if(!liveEditor->qualifyLivePreset(workflowReport)){std::cerr<<workflowReport.toStdString();return 81;}
     }
