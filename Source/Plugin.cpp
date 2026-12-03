@@ -770,7 +770,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.3",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.4",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -845,7 +845,8 @@ private:
     {
         const auto settings=p.syncSettings();
         syncSource.setSelectedId(settings.internal?2:1,juce::dontSendNotification);
-        syncSignature.setSelectedId(settings.signature,juce::dontSendNotification);
+        const int hostSignature=p.transport.numerator.load()*10+p.transport.denominator.load();
+        syncSignature.setSelectedId(!settings.internal&&!p.effectiveInternal.load()&&std::find(MotionSyncSettings::signatures.begin(),MotionSyncSettings::signatures.end(),hostSignature)!=MotionSyncSettings::signatures.end()?hostSignature:settings.signature,juce::dontSendNotification);
         syncGrid.setSelectedId(settings.division,juce::dontSendNotification);
         const int effective=p.transport.bpm100.load();
         if(!tempoDragging)tempo.setValue(settings.internal||effective<=0?settings.bpm100/100.0:effective/100.0,juce::dontSendNotification);
@@ -874,7 +875,7 @@ private:
             const int range=juce::jlimit(12,128,rollRange.getSelectedId());
             const int last=trace.lastNote.load(),centre=last>=0?last:60;
             low=juce::jlimit(0,128-range,centre-range/2);high=low+range-1;
-            auto keysArea=grid.removeFromLeft(30);
+            auto keysArea=grid.removeFromLeft(30);keysArea.removeFromTop(13);
             const int rows=high-low+1;
             for(int i=0;i<rows;++i)
             {
@@ -932,6 +933,7 @@ private:
             const int h=juce::jmax(1,grid.getHeight()/rows-1);
             auto block=juce::Rectangle<float>((float)x,(float)y,(float)(end-x),(float)h);
             g.fillRoundedRectangle(block,1.5f);
+            if(block.getWidth()>4&&block.getHeight()>3){g.setColour(c.brighter(.22f));g.drawHorizontalLine(y,(float)x+1,(float)end-1);}
             if(n.held){g.setColour(juce::Colours::white.withAlpha(.65f));g.drawRoundedRectangle(block,1.5f,.7f);}
             if(velocity&&!vel.isEmpty()&&age<=window)
             {
@@ -1022,6 +1024,7 @@ private:
         syncSource.setTooltip(tr("Source du tempo","Tempo source"));syncSignature.setTooltip(tr("Signature interne","Internal time signature"));syncGrid.setTooltip(tr("Division du Gate et du Swing","Gate and swing division"));
         tempo.setTooltip(tr("Tempo interne (BPM)","Internal tempo (BPM)"));tap.setTooltip(tr("Taper le tempo interne","Tap internal tempo"));refreshSync();
         rollDivision.setTooltip(tr("Division rythmique de la grille","Grid division"));
+        for(int b:{1,2,4,8})rollBars.changeItemText(b,juce::String(b)+(displayedFrench?" M":" B"));
         rollBars.setTooltip(tr("Zoom horizontal : mesures","Horizontal zoom: bars"));
         rollRange.setTooltip(tr("Zoom vertical : notes visibles","Vertical zoom: visible notes"));
         browser.setLanguage(displayedFrench);
@@ -1193,7 +1196,7 @@ private:
             auto& m=globalKnobs[(size_t)i];
             if(!globalDragging)m.setValue(p.performance.globalValues[i].load(),juce::dontSendNotification);
             const int route=p.performance.globalRoutes[i].load();
-            const char* fr[]={"Transposition",u8"V\u00e9locit\u00e9","Gate (duree maximale)","Swing"};
+            const char* fr[]={"Transposition",u8"V\u00e9locit\u00e9",u8"Gate (dur\u00e9e maximale)","Swing"};
             const char* en[]={"Transpose","Velocity","Gate (maximum duration)","Swing"};
             m.setTooltip(tr(fr[i],en[i])+(route<0?juce::String():" | IN CH "+juce::String(route/128+1)+" CC "+juce::String(route%128)));
             m.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(p.performance.learnTarget.load()==i+4?0xffdbac55:route>=0?0xff48d2a4:0xff32c5d5));

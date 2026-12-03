@@ -152,6 +152,63 @@ int main(int argc,char** argv)
         timingReport+=juce::String(buffer)+","+juce::String(blocks)+","+juce::String(sum/blocks,3)+","+juce::String(peak,3)+"\n";
     }
     if(!dir.getChildFile("buffer-timing.csv").replaceWithText(timingReport))return 48;
+    // Remaining gate deadline scales with BPM changes.
+    MotionGlobalEngine tempoChange;tempoChange.prepare(4800);
+    juce::MidiBuffer temp;temp.ensureSize(65536);
+    temp.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);
+    tempoChange.process(temp,1000,48000,120,0,{0,100,50,0},false);
+    temp.clear();tempoChange.process(temp,4800,48000,60,0,{0,100,50,0},false);
+    bool retimed=false;for(auto event:temp)retimed|=event.getMessage().isNoteOff()&&event.samplePosition==4000;
+    if(!retimed)return 49;
+    // Collision/retrigger of two input pitches clamped to the same output.
+    MotionGlobalEngine collision;collision.prepare(256);temp.clear();
+    temp.addEvent(juce::MidiMessage::noteOn(1,120,(juce::uint8)90),0);
+    temp.addEvent(juce::MidiMessage::noteOn(1,121,(juce::uint8)91),10);
+    temp.addEvent(juce::MidiMessage::noteOff(1,120),20);
+    temp.addEvent(juce::MidiMessage::noteOff(1,121),30);
+    collision.process(temp,256,48000,120,0,{24,100,100,0},false);
+    int con=0,coff=0;for(auto event:temp){auto m=event.getMessage();if(m.isNoteOn())++con;if(m.isNoteOff()){++coff;if(event.samplePosition!=10&&event.samplePosition!=30)return 50;}}
+    if(con!=2||coff!=2)return 51;
+    // Pending swing voice cancelled at a transport discontinuity.
+    MotionGlobalEngine seek;seek.prepare(256);temp.clear();
+    temp.addEvent(juce::MidiMessage::noteOn(3,60,(juce::uint8)100),0);
+    seek.process(temp,256,48000,120,.25,{0,100,100,50},false);
+    if(!temp.isEmpty())return 52;
+    temp.clear();seek.process(temp,4096,48000,120,0,{0,100,100,50},false,16,true);
+    int resets=0;for(auto event:temp){auto m=event.getMessage();if(m.isNoteOn())return 53;if(m.isAllNotesOff()||m.isAllSoundOff())++resets;}
+    if(resets!=32)return 54;
+    // 35 combinations, all 16 channels, identical note positions checked across buffers.
+    juce::String matrix="sample_rate,buffer_samples,blocks,note_on,note_off,mean_us,max_us\n";
+    for(int rate:{44100,48000,88200,96000,192000})for(int buffer:{32,64,128,256,512,1024,2048})
+    {
+        MotionGlobalEngine stress;stress.prepare(buffer);juce::MidiBuffer events;events.ensureSize(65536);
+        const int interval=rate/40,release=interval/2,cycles=8,total=interval*(cycles+2);
+        std::array<int,16> ons{},offs{};int blocks=0;double sum=0,peak=0;
+        for(int t=0;t<total;t+=buffer)
+        {
+            events.clear();
+            for(int cycle=0;cycle<cycles;++cycle)for(int ch=1;ch<=16;++ch)
+            {
+                const int start=cycle*interval+ch-1,stop=start+release;
+                if(start>=t&&start<t+buffer)events.addEvent(juce::MidiMessage::noteOn(ch,60,(juce::uint8)100),start-t);
+                if(stop>=t&&stop<t+buffer)events.addEvent(juce::MidiMessage::noteOff(ch,60),stop-t);
+            }
+            const double begin=juce::Time::getMillisecondCounterHiRes();
+            stress.process(events,buffer,rate,120,t*120.0/(60.0*rate),{7,80,100,0},false);
+            const double us=(juce::Time::getMillisecondCounterHiRes()-begin)*1000.0;sum+=us;peak=std::max(peak,us);++blocks;
+            for(auto e:events)
+            {
+                const auto m=e.getMessage();const int ch=m.getChannel();
+                if(ch<1||ch>16||e.samplePosition<0||e.samplePosition>=buffer||m.getNoteNumber()!=67)return 55;
+                const int abs=t+e.samplePosition;
+                if(m.isNoteOn()){if(abs!=ons[ch-1]*interval+ch-1||m.getVelocity()!=80)return 56;++ons[ch-1];}
+                if(m.isNoteOff()){if(abs!=offs[ch-1]*interval+ch-1+release)return 57;++offs[ch-1];}
+            }
+        }
+        for(int ch=0;ch<16;++ch)if(ons[ch]!=cycles||offs[ch]!=cycles)return 58;
+        matrix+=juce::String(rate)+","+juce::String(buffer)+","+juce::String(blocks)+",128,128,"+juce::String(sum/blocks,3)+","+juce::String(peak,3)+"\n";
+    }
+    if(!dir.getChildFile("realtime-matrix.csv").replaceWithText(matrix))return 59;
     MotionProcessor visualProcessor;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
     juce::String workflowReport;

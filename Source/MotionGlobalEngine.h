@@ -19,26 +19,38 @@ class MotionGlobalEngine
     std::array<Voice,512> voices{};
     juce::MidiBuffer scratch;
     std::array<bool,16> sustain{};
-    Time cursor=0,serial=0;
+    Time cursor=0,serial=0,nextDue=never;
+    double previousBpm=0;
+    bool deadlineDirty=true;
     bool prepared=false,flushOnStart=false;
-    void clearChannel(int ch) noexcept {for(auto& v:voices)if(v.used&&v.channel==ch)v.used=false;}
+    void clearChannel(int ch) noexcept {for(auto& v:voices)if(v.used&&v.channel==ch)v.used=false;deadlineDirty=true;}
     void emitDue(Time limit,bool inclusive,Time base)
     {
+        if(!deadlineDirty&&(nextDue>limit||(!inclusive&&nextDue==limit)))return;
         for(;;)
         {
             Voice* best=nullptr;Time due=never;bool isOn=false;
             for(auto& v:voices)if(v.used&&!v.released)
             {
                 const bool on=!v.started;const Time t=on?v.on:v.off;
-                if(t==never||t>limit||(!inclusive&&t==limit))continue;
+                if(t==never)continue;
                 if(!best||t<due||(t==due&&((!on&&isOn)||(on==isOn&&v.serial<best->serial))))
                 {best=&v;due=t;isOn=on;}
             }
-            if(!best)break;
+            nextDue=due;deadlineDirty=false;
+            if(!best||due>limit||(!inclusive&&due==limit))break;
             const int pos=(int)std::max<Time>(0,due-base);
             auto& v=*best;
             if(isOn)
             {
+                // MIDI 1.0 cannot identify overlapping notes at the same output pitch.
+                // Retrigger deterministically, retiring the earlier output voice.
+                for(auto& old:voices)if(&old!=&v&&old.used&&old.started&&!old.released&&old.channel==v.channel&&old.output==v.output)
+                {
+                    scratch.addEvent(juce::MidiMessage::noteOff(old.channel,old.output),pos);
+                    old.released=true;
+                    if(old.inputReleased)old.used=false;
+                }
                 scratch.addEvent(juce::MidiMessage::noteOn(v.channel,v.output,(juce::uint8)v.velocity),pos);
                 v.started=true;
             }
@@ -57,6 +69,7 @@ public:
         juce::ignoreUnused(maxBlock);
         scratch.ensureSize(65536);
         if(prepared)flushOnStart=true;
+        previousBpm=0;deadlineDirty=true;
         prepared=true;
     }
     void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double phaseQuarter,
@@ -65,7 +78,23 @@ public:
         if(samples<=0)return;
         scratch.clear();
         const Time base=cursor;
-        const double step=std::max(1.0,sampleRate*60.0/std::clamp(bpm,20.0,400.0)*4.0/std::clamp(division,4,32));
+        bpm=std::clamp(bpm,20.0,400.0);
+        const double step=std::max(1.0,sampleRate*60.0/bpm*4.0/std::clamp(division,4,32));
+        // Retiming remaining deadlines, not elapsed time or already emitted notes.
+        if(previousBpm>0&&std::abs(previousBpm-bpm)>1e-8&&!discontinuity&&!flushOnStart)
+        {
+            const double ratio=previousBpm/bpm;
+            auto rescale=[&](Time t){return t==never||t<=base?t:base+(Time)std::llround((t-base)*ratio);};
+            for(auto& v:voices)if(v.used&&!v.released)
+            {
+                if(!v.started)v.on=rescale(v.on);
+                v.off=rescale(v.off);
+                v.delay=(Time)std::llround(v.delay*ratio);
+                if(!v.started&&v.off!=never)v.off=std::max(v.off,v.on+1);
+            }
+            deadlineDirty=true;
+        }
+        previousBpm=bpm;
         const int transpose=bypass?0:values[0],velocity=bypass?100:values[1],gate=bypass?100:values[2],swing=bypass?0:values[3];
         if(flushOnStart||discontinuity)
         {
@@ -108,6 +137,7 @@ public:
                 v->velocity=std::clamp((m.getVelocity()*velocity+50)/100,1,127);
                 v->serial=serial++;v->delay=delay;v->on=t+delay;
                 if(gate<100)v->off=v->on+std::max<Time>(1,(Time)std::llround(step*gate/100.0));
+                deadlineDirty=true;
                 emitDue(t,true,base);
             }
             else if(m.isNoteOff())
@@ -115,13 +145,13 @@ public:
                 Voice* v=nullptr;
                 for(auto& candidate:voices)
                     if(candidate.used&&!candidate.inputReleased&&candidate.channel==ch&&candidate.input==m.getNoteNumber()&&(!v||candidate.serial<v->serial))v=&candidate;
-                if(!v){scratch.addEvent(m,pos);continue;}
+                if(!v){bool occupied=false;for(const auto& active:voices)if(active.used&&active.started&&!active.released&&active.channel==ch&&active.output==m.getNoteNumber()){occupied=true;break;}if(!occupied)scratch.addEvent(m,pos);continue;}
                 v->inputReleased=true;
                 if(v->released){v->used=false;continue;}
                 const Time release=std::max(v->on,t+v->delay);
                 if(release<=v->off)
                 {
-                    v->off=release;v->releaseVelocity=m.getVelocity();v->zeroVelocityOff=(m.getRawData()[0]&0xf0)==0x90;
+                    v->off=release;deadlineDirty=true;v->releaseVelocity=m.getVelocity();v->zeroVelocityOff=(m.getRawData()[0]&0xf0)==0x90;
                 }
                 emitDue(t,true,base);
             }
