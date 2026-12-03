@@ -672,6 +672,67 @@ int main(int argc,char** argv)
         if(unit->retainedKeys.load()!=0||unit->heldRoot.load()!=-1)return 224;
         for(auto event:ev)if(event.getMessage().isNoteOn())return 225;
     }
+    std::cerr<<"[NativeGeometry] SEQ fractional grid exact timing matrix"<<std::endl;
+    juce::String fractionalReport="sample_rate,buffer,bpm,swing,division,duration_samples,expected_on,actual_on,actual_off,max_error_samples\n";
+    for(int sr:{44100,48000,96000})for(int buffer:{32,64,127,512})for(int swing:{0,25})for(int rate:{2,3})
+    {
+        const double bpm=137.13,perSample=bpm/(60.0*sr),dq=1.0/(1<<rate);
+        const int duration=sr*5;
+        auto unit=std::make_unique<MotionSeqEngine>();unit->prepare();
+        MotionSeqSettings v;v.enabled=true;v.rate=rate;v.swing=swing;for(auto& step:v.steps){step.ratchet=4;step.gate=40;}
+        std::vector<int> expected;
+        const auto gridQ=[&](int g){return (g+(g%2?swing/100.0:0.0))*dq;};
+        for(int g=0;gridQ(g)/perSample<duration;++g)for(int r=0;r<4;++r)
+        {
+            const double q=gridQ(g)+(gridQ(g+1)-gridQ(g))*r/4.0;
+            const int sample=(int)std::ceil((q-1e-9)/perSample);
+            if(sample<duration)expected.push_back(std::max(0,sample));
+        }
+        juce::MidiBuffer ev;ev.ensureSize(65536);int on=0,off=0,sounding=-1,maxError=0;
+        for(int t=0;t<duration;t+=buffer)
+        {
+            const int size=std::min(buffer,duration-t);ev.clear();
+            if(t==0)ev.addEvent(juce::MidiMessage::noteOn(3,60,(juce::uint8)100),0);
+            unit->process(ev,size,sr,bpm,t*perSample,v,false,false,4,0);
+            for(auto event:ev)
+            {
+                const auto m=event.getMessage();if(!m.isNoteOnOrOff())continue;
+                if(event.samplePosition<0||event.samplePosition>=size||m.getChannel()!=3||m.getNoteNumber()!=60)return 226;
+                if(m.isNoteOn())
+                {
+                    if(sounding>=0||on>=(int)expected.size()){std::cerr<<"SEQ fractional extra onset "<<sr<<" "<<buffer<<" "<<swing<<" "<<rate<<" at "<<t+event.samplePosition<<std::endl;return 227;}
+                    const int error=std::abs(t+event.samplePosition-expected[on]);maxError=std::max(maxError,error);
+                    if(error>1){std::cerr<<"SEQ fractional onset "<<sr<<" "<<buffer<<" "<<swing<<" "<<rate<<" index "<<on<<" expected "<<expected[on]<<" actual "<<t+event.samplePosition<<std::endl;return 228;}
+                    sounding=60;++on;
+                }
+                else{if(sounding!=60)return 229;sounding=-1;++off;}
+            }
+        }
+        ev.clear();ev.addEvent(juce::MidiMessage::noteOff(3,60),0);unit->process(ev,buffer,sr,bpm,duration*perSample,v,false,false,4,0);
+        for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOn())return 230;if(m.isNoteOff()){if(sounding!=60)return 231;sounding=-1;++off;}}
+        if(on!=(int)expected.size()||off!=on||sounding>=0||unit->retainedKeys.load()!=0){std::cerr<<"SEQ fractional counts expected "<<expected.size()<<" on "<<on<<" off "<<off<<std::endl;return 232;}
+        fractionalReport+=juce::String(sr)+","+juce::String(buffer)+","+juce::String(bpm,2)+","+juce::String(swing)+","+juce::String(1<<(rate+2))+","+juce::String(duration)+","+juce::String((int)expected.size())+","+juce::String(on)+","+juce::String(off)+","+juce::String(maxError)+"\n";
+    }
+    if(!dir.getChildFile("seq-fractional-grid.csv").replaceWithText(fractionalReport))return 233;
+    std::cerr<<"[NativeGeometry] SEQ transition and fractional meter switching"<<std::endl;
+    for(int sig:MotionSyncSettings::signatures)
+    {
+        auto unit=std::make_unique<MotionSeqEngine>();unit->prepare();
+        MotionSeqSettings a;a.enabled=true;for(auto& step:a.steps){step.ratchet=4;step.gate=50;}auto b=a;b.slot=1;for(auto& step:b.steps)step.pitch=7;
+        constexpr int sr=48000,buffer=127;const double bpm=137.13,perSample=bpm/(60.0*sr),bar=4.0*(sig/10)/(sig%10);
+        const int boundary=(int)std::ceil((bar-1e-9)/perSample),duration=boundary+12000;int before=0,after=0,sounding=-1;
+        juce::MidiBuffer ev;
+        for(int t=0;t<duration;t+=buffer)
+        {
+            const int size=std::min(buffer,duration-t);ev.clear();if(t==0)ev.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);
+            unit->process(ev,size,sr,bpm,t*perSample,t>=boundary-9000?b:a,false,false,bar,0);
+            for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOn()){const int expected=t+event.samplePosition<boundary?60:67;if(sounding>=0||m.getNoteNumber()!=expected){std::cerr<<"SEQ fractional meter "<<sig<<" at "<<t+event.samplePosition<<" boundary "<<boundary<<" expected "<<expected<<" actual "<<m.getNoteNumber()<<std::endl;return 234;}sounding=expected;if(expected==60)++before;else ++after;}if(m.isNoteOff()){if(sounding!=m.getNoteNumber())return 235;sounding=-1;}}
+        }
+        if(!before||!after||unit->playingSlot.load()!=1)return 236;
+        ev.clear();unit->process(ev,buffer,sr,bpm,duration*perSample,b,true,false,bar,0);
+        for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOn())return 237;if(m.isNoteOff()){if(sounding!=m.getNoteNumber())return 238;sounding=-1;}}
+        if(sounding>=0||unit->retainedKeys.load()!=0)return 239;
+    }
     std::cerr<<"[NativeGeometry] SEQ 60-second combined endurance"<<std::endl;
     juce::String seqEndurance="buffer_samples,simulated_seconds,blocks,mean_us,max_us,over_budget,note_on,note_off,slot_switches,remaining_voices\n";
     for(int buffer:{32,64})

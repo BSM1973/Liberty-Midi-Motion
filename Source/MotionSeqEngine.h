@@ -20,6 +20,8 @@ class MotionSeqEngine
     bool enabledBefore=false,prepared=false,pending=false;
     double previousBpm=0,lastBar=std::numeric_limits<double>::quiet_NaN();
     MotionSeqSettings activePattern;
+    double previousEndQ=std::numeric_limits<double>::quiet_NaN(),previousLastQ=0;
+    int previousRate=-1,previousSwing=-1;
     juce::MidiBuffer scratch;
     void release(int pos){if(playingNote>=0)scratch.addEvent(juce::MidiMessage::noteOff(playingChannel,playingNote),pos);playingNote=-1;}
     void addKey(int id)noexcept
@@ -50,7 +52,7 @@ public:
     std::atomic<int> playedStep{-1},heldRoot{-1},playingSlot{-1};
     std::atomic<int> retainedKeys{0};std::array<std::atomic<unsigned>,16> visualSteps{};
     MotionSeqEngine()noexcept{clearVisual();}
-    void prepare(){scratch.ensureSize(65536);pending=prepared&&enabledBefore;prepared=true;previousBpm=0;}
+    void prepare(){scratch.ensureSize(65536);pending=prepared&&enabledBefore;prepared=true;previousBpm=0;previousEndQ=std::numeric_limits<double>::quiet_NaN();}
     void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,const MotionSeqSettings& requested,bool bypass,bool reset,double barQuarter=0,double barOrigin=0)
     {
         if(samples<=0)return;const bool enabled=requested.enabled&&!bypass;
@@ -58,7 +60,7 @@ public:
         scratch.clear();
         if(enabled!=enabledBefore||reset||pending)
         {
-            release(0);clear();clearVisual();retainedKeys.store(0);playedStep.store(-1);playingSlot.store(-1);lastBar=std::numeric_limits<double>::quiet_NaN();activePattern=requested;
+            release(0);clear();clearVisual();retainedKeys.store(0);playedStep.store(-1);playingSlot.store(-1);lastBar=std::numeric_limits<double>::quiet_NaN();previousEndQ=std::numeric_limits<double>::quiet_NaN();activePattern=requested;
             for(int ch=1;ch<=16;++ch){scratch.addEvent(juce::MidiMessage::allNotesOff(ch),0);scratch.addEvent(juce::MidiMessage::allSoundOff(ch),0);}
         }
         enabledBefore=enabled;pending=false;
@@ -69,21 +71,31 @@ public:
         previousBpm=bpm;const double perSample=bpm/(60.0*sampleRate);
         if(!std::isfinite(quarter))quarter=cursor*perSample;
         const auto barStart=[&](double q){return barQuarter>0?barOrigin+std::floor((q-barOrigin)/barQuarter+1e-9)*barQuarter:q;};
+        constexpr double epsilon=1e-9;
+        const bool continuous=std::isfinite(previousEndQ)&&std::abs(quarter-previousEndQ)<=epsilon*4;
         const auto startBar=barStart(quarter);
         const bool changedBar=std::isfinite(lastBar)&&std::abs(startBar-lastBar)>1e-7;
+        const bool slotChangesNow=activePattern.slot!=requested.slot&&(!keys||barQuarter<=0||changedBar||!std::isfinite(lastBar));
         if(!keys||barQuarter<=0||changedBar||!std::isfinite(lastBar)||activePattern.slot==requested.slot)
         {
             if(activePattern.slot!=requested.slot){release(0);repeatsLeft=0;clearVisual();playedStep.store(-1);}
             activePattern=requested;
         }
         playingSlot.store(activePattern.slot,std::memory_order_relaxed);
+        const auto finishBlock=[&](){previousEndQ=quarter+samples*perSample;previousLastQ=quarter+(samples-1)*perSample;previousRate=activePattern.rate;previousSwing=activePattern.swing;lastBar=barStart(previousLastQ);};
         if(!keys&&playingNote<0&&!repeatsLeft&&midi.isEmpty()&&scratch.isEmpty())
-        {lastBar=barStart(quarter+(samples-1)*perSample);heldRoot.store(-1,std::memory_order_relaxed);retainedKeys.store(0,std::memory_order_relaxed);cursor+=samples;return;}
+        {finishBlock();heldRoot.store(-1,std::memory_order_relaxed);retainedKeys.store(0,std::memory_order_relaxed);cursor+=samples;return;}
         auto a=activePattern;double dq=1.0/(1<<a.rate);
         auto gridQ=[&](std::int64_t g){return (g+(g%2!=0?a.swing/100.0:0.0))*dq;};
         auto gridAt=[&](double q){auto g=(std::int64_t)std::floor(q/dq)-1;while(gridQ(g)<q-1e-9)++g;return g;};
-        auto grid=gridAt(quarter);
-        auto positionFor=[&](double q){return (int)std::clamp(std::ceil((q-quarter)/perSample-1e-7),0.0,(double)std::numeric_limits<int>::max());};
+        // A grid event strictly after the previous last sample belongs to this block,
+        // even if its ideal PPQ is before this block's first sample. Never backdate a seek.
+        double firstQ=quarter;
+        if(continuous&&keys&&previousRate==a.rate&&previousSwing==a.swing)
+            firstQ=std::max(previousLastQ+2*epsilon,quarter-std::max(perSample,quarter-previousLastQ));
+        if(slotChangesNow&&barQuarter>0)firstQ=std::max(firstQ,startBar);
+        auto grid=gridAt(firstQ);
+        auto positionFor=[&](double q){return (int)std::clamp(std::ceil((q-quarter-epsilon)/perSample),0.0,(double)std::numeric_limits<int>::max());};
         auto nextPosition=[&](){return positionFor(gridQ(grid));};
         int next=nextPosition(),pos=0;
         const double switchQ=startBar+barQuarter;
@@ -145,7 +157,7 @@ public:
             if(playingNote>=0)upcoming=std::min(upcoming,(int)std::clamp<std::int64_t>(offAt-cursor,0,samples));
             pos=std::max(pos+1,upcoming);
         }
-        lastBar=barStart(quarter+(samples-1)*perSample);
+        finishBlock();
         heldRoot.store(root,std::memory_order_relaxed);retainedKeys.store(keys,std::memory_order_relaxed);midi.swapWith(scratch);cursor+=samples;
     }
 };
