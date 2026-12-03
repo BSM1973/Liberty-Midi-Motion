@@ -1,0 +1,2 @@
+# v0.4.9 integration
+Candidate 93a189a, run 47153088091: completed success on macOS ARM64 and Windows x64. Main v0.4.8 a9ec369 run 47151346438 completed success. Promote exact candidate source and tests without isolated QA workflow. Main CI required again. ARP append optimization and further matrices remain separate, not included. No phase 0.5.
