@@ -39,5 +39,11 @@ int main()
     if(p.learnSerial.load()!=serial||p.learnTarget.load()!=0)return 19;
     p.observe(1,7,90,1);
     if(p.learnSerial.load()!=serial+1||p.learnTarget.load()!=-1||p.routes[0].load()!=7)return 20;
+    p.learnTarget.store(4);p.observe(2,71,127,1);
+    if(p.globalValues[0].load()!=24||p.globalRoutes[0].load()!=199)return 21;
+    p.learnTarget.store(5);p.observe(2,71,0,1);
+    if(p.globalRoutes[0].load()!=-1||p.globalValues[1].load()!=1)return 22;
+    a.globals={99,0,200,99};a.globalRoutes={330,199,199,-1};a.sanitize();
+    if(a.globals!=PerformanceState::Values{24,1,100,50}||a.globalRoutes!=PerformanceState::Values{-1,199,-1,-1})return 23;
     return 0;
 }

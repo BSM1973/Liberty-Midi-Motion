@@ -3,6 +3,7 @@
 #include "PerformanceState.h"
 #include "MotionPresetBrowser.h"
 #include "MotionLiveMonitor.h"
+#include "MotionGlobalEngine.h"
 #include <vector>
 #include <array>
 #include <atomic>
@@ -15,13 +16,15 @@ public:
     MotionTransport transport;
     double traceSampleRate=44100.0,traceMs=0.0;
     PerformanceState performance;
+    MotionGlobalEngine globalEngine;
+    double blockQuarter=std::numeric_limits<double>::quiet_NaN();
     std::atomic<int> uiScale{100};
     std::atomic<bool> french{true};
     juce::MidiKeyboardState keys;
     std::atomic<int> channel{1}, pitch{8192}, modulation{0};
     std::atomic<bool> panicRequested{false}, pitchDirty{false}, modDirty{false};
     const juce::String getName() const override { return "Liberty MIDI Motion"; }
-    void prepareToPlay(double rate, int) override {traceSampleRate=rate>0?rate:44100.0;}
+    void prepareToPlay(double rate, int block) override {traceSampleRate=rate>0?rate:44100.0;globalEngine.prepare(block);}
     void releaseResources() override {}
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
@@ -67,6 +70,8 @@ public:
                 }
             }
         }
+        const int bpm=transport.bpm100.load();
+        globalEngine.process(midi,samples,traceSampleRate,bpm>0?bpm/100.0:120.0,blockQuarter,performance.globals(),performance.bypass.load());
         for (const auto metadata : midi)
         {
             recordNote(outputTrace,metadata.getMessage(),metadata.samplePosition);
@@ -85,11 +90,13 @@ public:
     }
     void updateTransport(int samples)
     {
+        blockQuarter=std::numeric_limits<double>::quiet_NaN();
         transport.available.store(false);transport.bpm100.store(0);transport.numerator.store(0);transport.denominator.store(0);
         transport.playing.store(0);transport.bar.store(-1);transport.beat.store(-1);transport.tick.store(-1);transport.barPhaseMs.store(-1);
         if(auto* ph=getPlayHead())if(auto pos=ph->getPosition())
         {
             transport.available.store(true);transport.playing.store(pos->getIsPlaying()?1:0);
+            if(pos->getIsPlaying())if(auto q=pos->getPpqPosition())if(std::isfinite(*q)&&std::abs(*q)<1e9)blockQuarter=*q;
             if(auto bpm=pos->getBpm())if(std::isfinite(*bpm)&&*bpm>0&&*bpm<10000)transport.bpm100.store((int)std::round(*bpm*100));
             if(auto sig=pos->getTimeSignature())
             {
@@ -129,6 +136,8 @@ public:
         {
             state.setAttribute("macro"+juce::String(i),performance.values[i].load());
             state.setAttribute("route"+juce::String(i),performance.routes[i].load());
+            state.setAttribute("global"+juce::String(i),performance.globalValues[i].load());
+            state.setAttribute("globalRoute"+juce::String(i),performance.globalRoutes[i].load());
         }
         copyXmlToBinary(state, b);
     }
@@ -148,7 +157,10 @@ public:
                     performance.set(i,state->getIntAttribute("macro"+juce::String(i),PerformanceState::defaults[i]));
                     const int r=state->getIntAttribute("route"+juce::String(i),-1);
                     performance.routes[i].store(r>=0&&r<2048&&r%128<=119?r:-1);
+                    performance.setGlobal(i,state->getIntAttribute("global"+juce::String(i),PerformanceState::globalDefaults[i]));
+                    const auto gr=state->getIntAttribute("globalRoute"+juce::String(i),-1);performance.globalRoutes[i].store(gr>=0&&gr<2048&&gr%128<=119?gr:-1);
                 }
+                for(int i=0;i<4;++i){auto r=performance.globalRoutes[i].load();if(r>=0){for(int j=0;j<4;++j)if(performance.routes[j].load()==r)performance.globalRoutes[i].store(-1);for(int j=0;j<i;++j)if(performance.globalRoutes[j].load()==r)performance.globalRoutes[i].store(-1);}}
                 panicRequested.store(true);
             }
     }
@@ -361,6 +373,28 @@ public:
             m.onDragEnd=[this]{macroDragging=false;learningDrag=false;};
             addAndMakeVisible(m);
         }
+        for(int i=0;i<4;++i)
+        {
+            auto& m=globalKnobs[(size_t)i];
+            m.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            m.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
+            m.setRange(PerformanceState::globalMin[i],PerformanceState::globalMax[i],1);
+            m.setValue(p.performance.globalValues[i].load(),juce::dontSendNotification);
+            m.setDoubleClickReturnValue(true,PerformanceState::globalDefaults[i]);
+            m.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(0xff32c5d5));
+            m.onDragStart=[this,i]{globalDragging=true;globalLearning=learn.getToggleState();remember();if(globalLearning){seenLearn=p.performance.learnSerial.load();p.performance.learnTarget.store(i+4);}};
+            m.onValueChange=[this,i]{
+                if(globalLearning||learn.getToggleState())
+                {
+                    if(!globalLearning&&learn.getToggleState()&&p.performance.learnTarget.load()<0&&seenLearn==p.performance.learnSerial.load()){remember();p.performance.learnTarget.store(i+4);}
+                    return;
+                }
+                if(!globalDragging)remember();
+                p.performance.setGlobal(i,(int)globalKnobs[(size_t)i].getValue());preset.setSelectedId(0,juce::dontSendNotification);
+            };
+            m.onDragEnd=[this]{globalDragging=false;globalLearning=false;};
+            m.addMouseListener(this,false);addAndMakeVisible(m);
+        }
         auto button=[this](juce::TextButton& b) {
             b.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff202c38));
             b.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff14545e));
@@ -392,6 +426,7 @@ public:
         clearLearn.onClick=[this] {
             remember();p.performance.learnTarget.store(-1);
             for(auto& r:p.performance.routes) r.store(-1);
+            for(auto& r:p.performance.globalRoutes)r.store(-1);
             learn.setToggleState(false,juce::dontSendNotification);
         };
         for(int n:{75,100,125,150}) scale.addItem(juce::String(n)+"%",n);
@@ -430,7 +465,7 @@ public:
         setResizable(true,true); setResizeLimits(850,530,1800,1125);
         applyScale(); startTimerHz(20);
     }
-    ~MotionEditor() override {stopTimer();for(auto& m:macros)m.removeMouseListener(this);setLookAndFeel(nullptr);}
+    ~MotionEditor() override {stopTimer();for(auto& m:macros)m.removeMouseListener(this);for(auto& m:globalKnobs)m.removeMouseListener(this);setLookAndFeel(nullptr);}
     bool qualifyWorkflow(juce::String& report)
     {
         auto check=[&](bool ok,const char* label){if(!ok)report+=juce::String(label)+"\n";return ok;};
@@ -613,6 +648,8 @@ public:
         auto body=getLocalBounds().reduced(12);body.removeFromTop(headerHeight()+navHeight()+13);body.removeFromBottom(footerHeight()+8);browser.setBounds(body);
         auto rollHeader=homeRollHeader(body);auto controls=rollHeader.removeFromRight(210);
         for(auto* box:{&rollDivision,&rollBars,&rollRange})box->setBounds(controls.removeFromLeft(70).reduced(2,1));
+        auto gr=homeGlobalPanel(body).reduced(5);gr.removeFromTop(19);gr.removeFromBottom(24);
+        for(int i=0;i<4;++i){auto cell=gr.removeFromLeft(gr.getWidth()/(4-i));globalKnobs[(size_t)i].setBounds(cell.reduced(2,0));}
         updateRollVisibility();
     }
     void paint(juce::Graphics& g) override
@@ -684,7 +721,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.1",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.2",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -738,6 +775,13 @@ private:
     {
         const bool show=active==0&&!browser.isVisible();
         for(auto* c:{&rollDivision,&rollBars,&rollRange})c->setVisible(show);
+        for(auto& m:globalKnobs)m.setVisible(show);
+    }
+    juce::Rectangle<int> homeGlobalPanel(juce::Rectangle<int> body) const
+    {
+        auto right=body.removeFromRight(body.getWidth()*30/100);
+        right.removeFromTop(right.getHeight()*38/100);right.removeFromTop(4);
+        return right.removeFromTop(right.getHeight()*52/100);
     }
     juce::Rectangle<int> homeRollHeader(juce::Rectangle<int> body) const
     {
@@ -854,7 +898,7 @@ private:
         drawTrace(g,roll,p.outputTrace,true,true);
         auto input=monitors.removeFromLeft((monitors.getWidth()-4)/2);monitors.removeFromLeft(4);
         drawMonitorPanel(g,input,p.inputTrace,true);drawMonitorPanel(g,monitors,p.outputTrace,false);
-        auto macro=right.removeFromTop(right.getHeight()*45/100);right.removeFromTop(4);
+        auto macro=right.removeFromTop(right.getHeight()*38/100);right.removeFromTop(4);
         panel(g,macro);macro=macro.reduced(5);
         homeTitle(g,macro.removeFromTop(19),tr("MACROS DE PERFORMANCE","PERFORMANCE MACROS"),"CC 20-23");
         const char* fr[]={u8"\u00c9NERGIE",u8"DENSIT\u00c9","LARGEUR","MORPH"};const char* en[]={"ENERGY","DENSITY","SPREAD","MORPH"};
@@ -872,11 +916,19 @@ private:
                 g.setFont(10.0f);g.drawFittedText("CC "+juce::String(20+i)+" | "+juce::String((val*100+63)/127)+"%",cell,juce::Justification::centredLeft,1);
             }
         }
-        auto global=right.removeFromTop(right.getHeight()*38/100);right.removeFromTop(4);
+        auto global=right.removeFromTop(right.getHeight()*52/100);right.removeFromTop(4);
         panel(g,global);global=global.reduced(5);
-        homeTitle(g,global.removeFromTop(19),tr("PERFORMANCE GLOBALE","GLOBAL PERFORMANCE"));
-        g.setColour(juce::Colour(0xffaebdc9));g.setFont(11.0f);
-        g.drawFittedText(tr(u8"Transformations MIDI en d\u00e9veloppement","MIDI transformations under development"),global.reduced(3),juce::Justification::centred,2);
+        homeTitle(g,global.removeFromTop(19),tr("PERFORMANCE GLOBALE","GLOBAL PERFORMANCE"),p.performance.bypass.load()?"BYPASS":"");
+        auto labels=global.removeFromBottom(24);
+        const char* gf[]={"TRANSPO.",u8"V\u00c9LOCIT\u00c9","GATE","SWING"};const char* ge[]={"TRANSPOSE","VELOCITY","GATE","SWING"};
+        for(int i=0;i<4;++i)
+        {
+            auto cell=labels.removeFromLeft(labels.getWidth()/(4-i)).reduced(1,0);
+            g.setColour(juce::Colour(0xffaebdc9));g.setFont(9.0f);g.drawFittedText(tr(gf[i],ge[i]),cell.removeFromTop(11),juce::Justification::centred,1);
+            g.setColour(juce::Colour(0xff080e14));g.fillRoundedRectangle(cell.toFloat(),2);
+            g.setColour(juce::Colour(0xff69e4e8));g.setFont(10.0f);
+            g.drawFittedText(juce::String(p.performance.globalValues[i].load())+(i==0?" st":"%"),cell,juce::Justification::centred,1);
+        }
         panel(g,right);right=right.reduced(5);
         homeTitle(g,right.removeFromTop(19),"TEMPO & SYNC",p.transport.available.load()?tr(u8"H\u00d4TE","HOST"):tr("NON FOURNI","UNAVAILABLE"));
         const int bpm=p.transport.bpm100.load(),n=p.transport.numerator.load(),d=p.transport.denominator.load();
@@ -928,29 +980,29 @@ private:
     }
     using Values=PerformanceState::Values;
     using Snapshot=MotionSnapshot;
-    Snapshot snapshot() const {Snapshot v;v.values=p.performance.snapshot();for(int i=0;i<4;++i)v.routes[i]=p.performance.routes[i].load();v.channel=p.channel.load();v.bypass=p.performance.bypass.load();return v;}
-    void apply(Snapshot v){v.sanitize();p.performance.learnTarget.store(-1);learn.setToggleState(false,juce::dontSendNotification);if(p.channel.exchange(v.channel)!=v.channel){p.keys.reset();p.panicRequested.store(true);p.performance.dirty.fetch_or(15u);}p.performance.setBypass(v.bypass);for(int i=0;i<4;++i)p.performance.routes[i].store(v.routes[i]);p.performance.apply(v.values);}
+    Snapshot snapshot() const {Snapshot v;v.values=p.performance.snapshot();v.globals=p.performance.globals();for(int i=0;i<4;++i){v.routes[i]=p.performance.routes[i].load();v.globalRoutes[i]=p.performance.globalRoutes[i].load();}v.channel=p.channel.load();v.bypass=p.performance.bypass.load();return v;}
+    void apply(Snapshot v){v.sanitize();p.performance.learnTarget.store(-1);learn.setToggleState(false,juce::dontSendNotification);if(p.channel.exchange(v.channel)!=v.channel){p.keys.reset();p.panicRequested.store(true);p.performance.dirty.fetch_or(15u);}p.performance.setBypass(v.bypass);for(int i=0;i<4;++i)p.performance.routes[i].store(v.routes[i]);p.performance.apply(v.values);for(int i=0;i<4;++i){p.performance.setGlobal(i,v.globals[i]);p.performance.globalRoutes[i].store(v.globalRoutes[i]);}}
     juce::PopupMenu macroMenu(int i)
     {
         juce::PopupMenu menu;
         menu.setLookAndFeel(&motionLook);
-        if(i<0||i>=4)return menu;
+        if(i<0||i>=8)return menu;
         menu.addItem(1,tr(u8"Apprendre / r\u00e9assigner CC","Learn / reassign CC"),!p.performance.bypass.load());
-        menu.addItem(2,tr("Effacer cette assignation","Clear this assignment"),p.performance.routes[i].load()>=0);
+        menu.addItem(2,tr("Effacer cette assignation","Clear this assignment"),p.performance.routeFor(i).load()>=0);
         menu.addItem(3,tr("Annuler l'apprentissage","Cancel learning"),p.performance.learnTarget.load()>=0||learn.getToggleState());
         return menu;
     }
     void handleMacroMenu(int i,int result)
     {
-        if(i<0||i>=4)return;
+        if(i<0||i>=8)return;
         if(result==1&&!p.performance.bypass.load())
         {
             remember();learn.setToggleState(true,juce::dontSendNotification);
             seenLearn=p.performance.learnSerial.load();p.performance.learnTarget.store(i);
         }
-        else if(result==2&&p.performance.routes[i].load()>=0)
+        else if(result==2&&p.performance.routeFor(i).load()>=0)
         {
-            remember();p.performance.routes[i].store(-1);p.performance.learnTarget.store(-1);
+            remember();p.performance.routeFor(i).store(-1);p.performance.learnTarget.store(-1);
             learn.setToggleState(false,juce::dontSendNotification);
         }
         else if(result==3)
@@ -963,11 +1015,11 @@ private:
     void mouseDown(const juce::MouseEvent& e) override
     {
         if(!e.mods.isPopupMenu())return;
-        for(int i=0;i<4;++i)if(e.originalComponent==&macros[(size_t)i])
+        for(int i=0;i<8;++i)if(e.originalComponent==(i<4?&macros[(size_t)i]:&globalKnobs[(size_t)i-4]))
         {
             auto menu=macroMenu(i);
             juce::Component::SafePointer<MotionEditor> safe(this);
-            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&macros[(size_t)i]),[safe,i](int result){if(safe!=nullptr)safe->handleMacroMenu(i,result);});
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(i<4?&macros[(size_t)i]:&globalKnobs[(size_t)i-4]),[safe,i](int result){if(safe!=nullptr)safe->handleMacroMenu(i,result);});
             break;
         }
     }
@@ -1064,6 +1116,16 @@ private:
             m.setTooltip(route<0?cc:cc+" | IN CH "+juce::String(route/128+1)+" CC "+juce::String(route%128));
             m.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(p.performance.learnTarget.load()==i?0xffdbac55:route>=0?0xff48d2a4:0xff32c5d5));
         }
+        for(int i=0;i<4;++i)
+        {
+            auto& m=globalKnobs[(size_t)i];
+            if(!globalDragging)m.setValue(p.performance.globalValues[i].load(),juce::dontSendNotification);
+            const int route=p.performance.globalRoutes[i].load();
+            const char* fr[]={"Transposition",u8"V\u00e9locit\u00e9","Gate (duree maximale)","Swing"};
+            const char* en[]={"Transpose","Velocity","Gate (maximum duration)","Swing"};
+            m.setTooltip(tr(fr[i],en[i])+(route<0?juce::String():" | IN CH "+juce::String(route/128+1)+" CC "+juce::String(route%128)));
+            m.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(p.performance.learnTarget.load()==i+4?0xffdbac55:route>=0?0xff48d2a4:0xff32c5d5));
+        }
         if (channelBox.getSelectedId() != p.channel.load())
         {
             channelBox.setSelectedId(p.channel.load(),juce::dontSendNotification);
@@ -1093,7 +1155,8 @@ private:
     bool bankBActive=false,macroDragging=false,learningDrag=false,armedLast=false;
     std::uint32_t lastIn=0,lastOut=0;
     int inputHold=0,outputHold=0;
-    std::array<juce::Slider,4> macros;
+    std::array<juce::Slider,4> macros,globalKnobs;
+    bool globalDragging=false,globalLearning=false;
     bool displayedFrench = true;
 };
 juce::AudioProcessorEditor* MotionProcessor::createEditor(){ return new MotionEditor(*this); }

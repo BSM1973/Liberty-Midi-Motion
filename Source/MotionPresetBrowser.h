@@ -46,7 +46,7 @@ public:
         if(isolatedDirectory==juce::File()){report+="Test directory required";return false;}
         open();
         const int initial=count();
-        MotionSnapshot sample;sample.values={20,40,60,80};sample.channel=5;sample.routes={20,-1,74,-1};
+        MotionSnapshot sample;sample.values={20,40,60,80};sample.channel=5;sample.routes={20,-1,74,-1};sample.globals={-7,120,65,20};sample.globalRoutes={-1,199,-1,-1};
         capture=[sample]{return sample;};
         name.setText("QA isolated preset",false);saveUser();
         if(count()!=initial+1){report+="User save";return false;}
@@ -115,6 +115,8 @@ public:
             {
                 e.state.values[i]=xml->getIntAttribute("v"+juce::String(i),PerformanceState::defaults[i]);
                 e.state.routes[i]=xml->getIntAttribute("r"+juce::String(i),-1);
+                e.state.globals[i]=xml->getIntAttribute("g"+juce::String(i),PerformanceState::globalDefaults[i]);
+                e.state.globalRoutes[i]=xml->getIntAttribute("gr"+juce::String(i),-1);
             }
             e.state.channel=xml->getIntAttribute("channel",1);e.state.bypass=xml->getBoolAttribute("bypass");
             e.state.sanitize();entries.push_back(e);
@@ -223,7 +225,7 @@ private:
         auto dir=directory();auto id=juce::Uuid().toString();
         auto state=capture();state.sanitize();
         juce::XmlElement x("MotionPreset");x.setAttribute("name",label);x.setAttribute("channel",state.channel);x.setAttribute("bypass",state.bypass);
-        for(int i=0;i<4;++i){x.setAttribute("v"+juce::String(i),state.values[i]);x.setAttribute("r"+juce::String(i),state.routes[i]);}
+        for(int i=0;i<4;++i){x.setAttribute("v"+juce::String(i),state.values[i]);x.setAttribute("r"+juce::String(i),state.routes[i]);x.setAttribute("g"+juce::String(i),state.globals[i]);x.setAttribute("gr"+juce::String(i),state.globalRoutes[i]);}
         if(!dir.createDirectory().wasOk()||!dir.getChildFile(id+".motionpreset").replaceWithText(x.toString()))
         {status.setText(tr("Erreur de sauvegarde","Save failed"),juce::dontSendNotification);return;}
         name.clear();open();categories.selectRow(14);filter.setSelectedId(1,juce::dontSendNotification);search.clear();refresh();

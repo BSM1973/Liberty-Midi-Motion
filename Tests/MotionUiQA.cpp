@@ -87,6 +87,33 @@ int main(int argc,char** argv)
     MotionNoteTrace wrap;
     for(unsigned i=0;i<600;++i)wrap.push(i,60,90,1,true);
     if(wrap.read(0,e)||!wrap.read(599,e)||e.tick!=599||e.note!=60)return 27;
+    // Real global processor: transpose/velocity, parameter changes during held notes,
+    // gate deadline across blocks, swing delay and panic cancellation.
+    MotionProcessor gp;gp.prepareToPlay(48000,4800);
+    juce::AudioBuffer<float> gb(1,4800);juce::MidiBuffer gm;
+    gp.performance.setGlobal(0,12);gp.performance.setGlobal(1,50);
+    gm.addEvent(juce::MidiMessage::noteOn(2,60,(juce::uint8)100),100);gp.processBlock(gb,gm);
+    bool transformed=false;for(auto event:gm){auto m=event.getMessage();transformed|=m.isNoteOn()&&m.getNoteNumber()==72&&m.getVelocity()==50&&event.samplePosition==100;}
+    if(!transformed)return 33;
+    gp.performance.setGlobal(0,-12);gp.performance.setBypass(true);gm.clear();gm.addEvent(juce::MidiMessage::noteOff(2,60),20);gp.processBlock(gb,gm);
+    bool retained=false;for(auto event:gm){auto m=event.getMessage();retained|=m.isNoteOff()&&m.getNoteNumber()==72&&event.samplePosition==20;}
+    if(!retained)return 34;
+    MotionProcessor gate;gate.prepareToPlay(48000,4800);gate.performance.setGlobal(2,50);
+    gm.clear();gm.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),3000);gate.processBlock(gb,gm);
+    gm.clear();gate.processBlock(gb,gm);
+    bool ended=false;for(auto event:gm){auto m=event.getMessage();ended|=m.isNoteOff()&&m.getNoteNumber()==60&&event.samplePosition==1200;}
+    if(!ended)return 35;
+    gm.clear();gm.addEvent(juce::MidiMessage::noteOff(1,60),20);gate.processBlock(gb,gm);if(!gm.isEmpty())return 36;
+    MotionProcessor sw;sw.prepareToPlay(48000,4800);sw.performance.setGlobal(3,50);
+    gm.clear();sw.processBlock(gb,gm);gm.clear();gm.addEvent(juce::MidiMessage::noteOn(1,64,(juce::uint8)100),1200);sw.processBlock(gb,gm);
+    bool delayed=false;for(auto event:gm){auto m=event.getMessage();delayed|=m.isNoteOn()&&m.getNoteNumber()==64&&event.samplePosition==4200;}
+    if(!delayed)return 37;
+    gm.clear();gm.addEvent(juce::MidiMessage::noteOff(1,64),100);sw.processBlock(gb,gm);
+    bool delayedOff=false;for(auto event:gm){auto m=event.getMessage();delayedOff|=m.isNoteOff()&&m.getNoteNumber()==64&&event.samplePosition==3100;}
+    if(!delayedOff)return 38;
+    juce::MemoryBlock globalState;sw.performance.setGlobal(0,7);sw.performance.globalRoutes[0].store(199);sw.getStateInformation(globalState);
+    MotionProcessor restoredGlobal;restoredGlobal.setStateInformation(globalState.getData(),(int)globalState.getSize());
+    if(restoredGlobal.performance.globalValues[0].load()!=7||restoredGlobal.performance.globalRoutes[0].load()!=199)return 39;
     MotionProcessor visualProcessor;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
     juce::String workflowReport;
