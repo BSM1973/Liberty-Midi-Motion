@@ -1,5 +1,6 @@
 #pragma once
 #include "PerformanceState.h"
+#include "MotionSync.h"
 // Presets intentionally represent only parameters implemented at this stage.
 struct MotionSnapshot
 {
@@ -7,13 +8,14 @@ struct MotionSnapshot
     PerformanceState::Values routes{-1,-1,-1,-1};
     int channel=1;
     bool bypass=false;
+    MotionSyncSettings sync;
     PerformanceState::Values globals=PerformanceState::globalDefaults,globalRoutes{-1,-1,-1,-1};
     bool operator==(const MotionSnapshot& o) const noexcept
-    { return values==o.values && routes==o.routes && channel==o.channel && bypass==o.bypass && globals==o.globals && globalRoutes==o.globalRoutes; }
+    { return values==o.values && routes==o.routes && channel==o.channel && bypass==o.bypass && globals==o.globals && globalRoutes==o.globalRoutes && sync==o.sync; }
     bool operator!=(const MotionSnapshot& o) const noexcept {return !(*this==o);}
     void sanitize() noexcept
     {
-        channel=std::clamp(channel,1,16);
+        channel=std::clamp(channel,1,16);sync.sanitize();
         for(int i=0;i<4;++i)
         {
             values[i]=std::clamp(values[i],0,127);

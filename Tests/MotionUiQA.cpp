@@ -114,6 +114,44 @@ int main(int argc,char** argv)
     juce::MemoryBlock globalState;sw.performance.setGlobal(0,7);sw.performance.globalRoutes[0].store(199);sw.getStateInformation(globalState);
     MotionProcessor restoredGlobal;restoredGlobal.setStateInformation(globalState.getData(),(int)globalState.getSize());
     if(restoredGlobal.performance.globalValues[0].load()!=7||restoredGlobal.performance.globalRoutes[0].load()!=199)return 39;
+    // Internal tempo and selected rhythmic division, sustain pass-through and panic cleanup.
+    MotionProcessor syncProcessor;syncProcessor.prepareToPlay(48000,4800);
+    syncProcessor.setSync({true,6000,68,8});syncProcessor.performance.setGlobal(2,50);
+    gm.clear();gm.addEvent(juce::MidiMessage::controllerEvent(1,64,127),0);gm.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);
+    syncProcessor.processBlock(gb,gm);
+    if(syncProcessor.transport.bpm100.load()!=6000||syncProcessor.transport.numerator.load()!=6||syncProcessor.transport.denominator.load()!=8)return 40;
+    bool pedal=false;for(auto event:gm)pedal|=event.getMessage().isController()&&event.getMessage().getControllerNumber()==64&&event.getMessage().getControllerValue()==127;
+    if(!pedal)return 41;
+    gm.clear();syncProcessor.panicRequested.store(true);syncProcessor.processBlock(gb,gm);
+    bool pedalOff=false;for(auto event:gm)pedalOff|=event.getMessage().isController()&&event.getMessage().getControllerNumber()==64&&event.getMessage().getControllerValue()==0;
+    if(!pedalOff)return 42;
+    juce::MemoryBlock syncState;syncProcessor.getStateInformation(syncState);MotionProcessor syncRestored;syncRestored.setStateInformation(syncState.getData(),(int)syncState.getSize());
+    if(!(syncRestored.syncSettings()==syncProcessor.syncSettings()))return 43;
+    // Seven buffer sizes: causal note/gate scheduling across block boundaries, no hung notes.
+    juce::String timingReport="buffer_samples,blocks,mean_process_us,max_process_us\n";
+    for(int buffer:{32,64,128,256,512,1024,2048})
+    {
+        MotionProcessor stress;stress.prepareToPlay(48000,buffer);stress.setSync({true,12000,44,16});
+        stress.performance.setGlobal(0,7);stress.performance.setGlobal(2,50);stress.performance.setGlobal(3,30);
+        juce::AudioBuffer<float> data(1,buffer);juce::MidiBuffer events;
+        int on=0,off=0,blocks=0;double sum=0,peak=0;
+        for(int t=0;t<48000;t+=buffer)
+        {
+            events.clear();
+            for(int i=0;i<buffer&&t+i<48000;++i)
+            {
+                const int absolute=t+i;
+                if(absolute%6000==0)events.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),i);
+                if(absolute%6000==1000)events.addEvent(juce::MidiMessage::noteOff(1,60),i);
+            }
+            const auto begin=juce::Time::getMillisecondCounterHiRes();stress.processBlock(data,events);
+            const auto us=(juce::Time::getMillisecondCounterHiRes()-begin)*1000.0;sum+=us;peak=std::max(peak,us);++blocks;
+            for(auto e:events){auto m=e.getMessage();if(e.samplePosition<0||e.samplePosition>=buffer)return 44;if(m.isNoteOn()){if(m.getNoteNumber()!=67)return 45;++on;}if(m.isNoteOff()){if(m.getNoteNumber()!=67)return 46;++off;}}
+        }
+        if(on!=8||off!=8)return 47;
+        timingReport+=juce::String(buffer)+","+juce::String(blocks)+","+juce::String(sum/blocks,3)+","+juce::String(peak,3)+"\n";
+    }
+    if(!dir.getChildFile("buffer-timing.csv").replaceWithText(timingReport))return 48;
     MotionProcessor visualProcessor;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
     juce::String workflowReport;

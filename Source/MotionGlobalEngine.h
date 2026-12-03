@@ -18,6 +18,7 @@ class MotionGlobalEngine
     };
     std::array<Voice,512> voices{};
     juce::MidiBuffer scratch;
+    std::array<bool,16> sustain{};
     Time cursor=0,serial=0;
     bool prepared=false,flushOnStart=false;
     void clearChannel(int ch) noexcept {for(auto& v:voices)if(v.used&&v.channel==ch)v.used=false;}
@@ -59,24 +60,32 @@ public:
         prepared=true;
     }
     void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double phaseQuarter,
-                 const PerformanceState::Values& values,bool bypass)
+                 const PerformanceState::Values& values,bool bypass,int division=16,bool discontinuity=false)
     {
         if(samples<=0)return;
         scratch.clear();
         const Time base=cursor;
-        const double step=std::max(1.0,sampleRate*60.0/std::clamp(bpm,20.0,400.0)/4.0);
+        const double step=std::max(1.0,sampleRate*60.0/std::clamp(bpm,20.0,400.0)*4.0/std::clamp(division,4,32));
         const int transpose=bypass?0:values[0],velocity=bypass?100:values[1],gate=bypass?100:values[2],swing=bypass?0:values[3];
-        if(flushOnStart)
+        if(flushOnStart||discontinuity)
         {
-            for(int ch=1;ch<=16;++ch){clearChannel(ch);scratch.addEvent(juce::MidiMessage::allNotesOff(ch),0);scratch.addEvent(juce::MidiMessage::allSoundOff(ch),0);}
+            for(int ch=1;ch<=16;++ch){clearChannel(ch);if(sustain[ch-1])scratch.addEvent(juce::MidiMessage::controllerEvent(ch,64,0),0);sustain[ch-1]=false;scratch.addEvent(juce::MidiMessage::allNotesOff(ch),0);scratch.addEvent(juce::MidiMessage::allSoundOff(ch),0);}
             flushOnStart=false;
         }
         for(const auto e:midi)
         {
             const auto m=e.getMessage();const int pos=std::clamp(e.samplePosition,0,samples-1);const Time t=base+pos;
-            emitDue(t,true,base);
             const int ch=m.getChannel();
-            if(m.isAllNotesOff()||m.isAllSoundOff()){clearChannel(ch);scratch.addEvent(m,pos);continue;}
+            const bool reset=m.isAllNotesOff()||m.isAllSoundOff();
+            emitDue(t,!reset,base);
+            if(reset)
+            {
+                clearChannel(ch);
+                if(sustain[ch-1]){scratch.addEvent(juce::MidiMessage::controllerEvent(ch,64,0),pos);sustain[ch-1]=false;}
+                scratch.addEvent(m,pos);continue;
+            }
+            if(m.isController()&&m.getControllerNumber()==64&&ch>=1&&ch<=16)sustain[ch-1]=m.getControllerValue()>=64;
+            if(m.isController()&&m.getControllerNumber()==121&&ch>=1&&ch<=16)sustain[ch-1]=false;
             if(m.isNoteOn())
             {
                 Voice* v=nullptr;
@@ -85,12 +94,13 @@ public:
                 {
                     // Fail closed on bounded queue overflow, rather than leave notes stuck.
                     clearChannel(ch);
+                    if(sustain[ch-1]){scratch.addEvent(juce::MidiMessage::controllerEvent(ch,64,0),pos);sustain[ch-1]=false;}
                     scratch.addEvent(juce::MidiMessage::allNotesOff(ch),pos);
                     scratch.addEvent(juce::MidiMessage::allSoundOff(ch),pos);
                     for(auto& candidate:voices)if(!candidate.used){v=&candidate;break;}
                     if(!v)continue;
                 }
-                const double q=std::isfinite(phaseQuarter)?phaseQuarter*4.0+pos/step:(double)t/step;
+                const double q=std::isfinite(phaseQuarter)?phaseQuarter*division/4.0+pos/step:(double)t/step;
                 const bool odd=std::fmod(std::floor(q+1e-8),2.0)!=0.0;
                 const Time delay=odd?(Time)std::llround(step*swing/100.0):0;
                 *v=Voice{};v->used=true;v->channel=ch;v->input=m.getNoteNumber();

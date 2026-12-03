@@ -45,5 +45,13 @@ int main()
     if(p.globalRoutes[0].load()!=-1||p.globalValues[1].load()!=1)return 22;
     a.globals={99,0,200,99};a.globalRoutes={330,199,199,-1};a.sanitize();
     if(a.globals!=PerformanceState::Values{24,1,100,50}||a.globalRoutes!=PerformanceState::Values{-1,199,-1,-1})return 23;
+    MotionTap tap;
+    if(tap.tap(1000)!=0||tap.tap(1500)!=12000||tap.tap(2000)!=12000||tap.tap(6000)!=0)return 24;
+    MotionClock clock;double q=0;
+    if(clock.update(false,true,true,0,120,48000,480,q)||q!=0)return 25;
+    if(clock.update(false,true,true,.02,120,48000,480,q))return 26;
+    if(!clock.update(false,true,true,8,120,48000,480,q))return 27;
+    if(!clock.update(false,true,false,8,120,48000,480,q))return 28;
+    if(!clock.update(true,true,false,8,90,48000,480,q))return 29;
     return 0;
 }

@@ -62,7 +62,9 @@ jobs:
         if: always()
         with:
           name: midi-motion-ui-${{ matrix.os }}
-          path: build/motion-ui-qa/*.png
+          path: |
+            build/motion-ui-qa/*.png
+            build/motion-ui-qa/buffer-timing.csv
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:

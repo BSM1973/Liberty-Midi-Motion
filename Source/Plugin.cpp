@@ -17,6 +17,12 @@ public:
     double traceSampleRate=44100.0,traceMs=0.0;
     PerformanceState performance;
     MotionGlobalEngine globalEngine;
+    MotionClock clock;
+    std::atomic<bool> internalSync{false},effectiveInternal{true};
+    std::atomic<int> internalBpm{12000},internalSignature{44},syncDivision{16};
+    bool syncReset=false;
+    MotionSyncSettings syncSettings() const {return {internalSync.load(),internalBpm.load(),internalSignature.load(),syncDivision.load()};}
+    void setSync(MotionSyncSettings settings){settings.sanitize();internalBpm.store(settings.bpm100);internalSignature.store(settings.signature);syncDivision.store(settings.division);internalSync.store(settings.internal);}
     double blockQuarter=std::numeric_limits<double>::quiet_NaN();
     std::atomic<int> uiScale{100};
     std::atomic<bool> french{true};
@@ -24,7 +30,7 @@ public:
     std::atomic<int> channel{1}, pitch{8192}, modulation{0};
     std::atomic<bool> panicRequested{false}, pitchDirty{false}, modDirty{false};
     const juce::String getName() const override { return "Liberty MIDI Motion"; }
-    void prepareToPlay(double rate, int block) override {traceSampleRate=rate>0?rate:44100.0;globalEngine.prepare(block);}
+    void prepareToPlay(double rate, int block) override {traceSampleRate=rate>0?rate:44100.0;globalEngine.prepare(block);clock=MotionClock{};}
     void releaseResources() override {}
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
@@ -71,7 +77,7 @@ public:
             }
         }
         const int bpm=transport.bpm100.load();
-        globalEngine.process(midi,samples,traceSampleRate,bpm>0?bpm/100.0:120.0,blockQuarter,performance.globals(),performance.bypass.load());
+        globalEngine.process(midi,samples,traceSampleRate,bpm>0?bpm/100.0:120.0,blockQuarter,performance.globals(),performance.bypass.load(),syncDivision.load(),syncReset);
         for (const auto metadata : midi)
         {
             recordNote(outputTrace,metadata.getMessage(),metadata.samplePosition);
@@ -97,7 +103,7 @@ public:
         {
             transport.available.store(true);transport.playing.store(pos->getIsPlaying()?1:0);
             if(pos->getIsPlaying())if(auto q=pos->getPpqPosition())if(std::isfinite(*q)&&std::abs(*q)<1e9)blockQuarter=*q;
-            if(auto bpm=pos->getBpm())if(std::isfinite(*bpm)&&*bpm>0&&*bpm<10000)transport.bpm100.store((int)std::round(*bpm*100));
+            if(auto bpm=pos->getBpm())if(std::isfinite(*bpm)&&*bpm>=20&&*bpm<=400)transport.bpm100.store((int)std::round(*bpm*100));
             if(auto sig=pos->getTimeSignature())
             {
                 transport.numerator.store(sig->numerator);transport.denominator.store(sig->denominator);
@@ -122,6 +128,25 @@ public:
             }
             if(auto bars=pos->getBarCount())if(*bars>=0&&*bars<100000000)transport.bar.store((int)*bars+1);
         }
+        const auto settings=syncSettings();
+        const bool hostTempo=transport.bpm100.load()>0,hostPlaying=transport.playing.load()!=0;
+        const bool useInternal=settings.internal||!hostTempo;
+        effectiveInternal.store(useInternal);
+        const double bpm=useInternal?settings.bpm100/100.0:transport.bpm100.load()/100.0;
+        syncReset=clock.update(settings.internal,hostTempo,hostPlaying,blockQuarter,bpm,traceSampleRate,samples,blockQuarter);
+        if(useInternal)
+        {
+            const int n=settings.numerator(),d=settings.denominator();
+            transport.bpm100.store(settings.bpm100);transport.numerator.store(n);transport.denominator.store(d);
+            transport.playing.store(samples>0?1:0);
+            const double barQ=4.0*n/d;
+            const double q=blockQuarter+samples*bpm/(60.0*traceSampleRate);
+            const double phase=std::fmod(std::fmod(q,barQ)+barQ,barQ);
+            const double beats=phase*d/4.0;
+            transport.bar.store(q>=0&&q/barQ<100000000?(int)(q/barQ)+1:-1);
+            transport.beat.store((int)beats+1);transport.tick.store((int)((beats-std::floor(beats))*960));
+            transport.barPhaseMs.store((int)(phase*60000.0/bpm));
+        }
     }
     bool hasEditor() const override { return true; }
     juce::AudioProcessorEditor* createEditor() override;
@@ -132,6 +157,7 @@ public:
         state.setAttribute("channel", channel.load());
         state.setAttribute("scale",uiScale.load());
         state.setAttribute("bypass",performance.bypass.load());
+        const auto sync=syncSettings();state.setAttribute("internal",sync.internal);state.setAttribute("bpm100",sync.bpm100);state.setAttribute("signature",sync.signature);state.setAttribute("division",sync.division);
         for(int i=0;i<4;++i)
         {
             state.setAttribute("macro"+juce::String(i),performance.values[i].load());
@@ -151,6 +177,7 @@ public:
                 const int scale=state->getIntAttribute("scale",100);
                 uiScale.store(scale==75||scale==125||scale==150?scale:100);
                 performance.setBypass(state->getBoolAttribute("bypass",false));
+                setSync({state->getBoolAttribute("internal",false),state->getIntAttribute("bpm100",12000),state->getIntAttribute("signature",44),state->getIntAttribute("division",16)});
                 performance.learnTarget.store(-1);
                 for(int i=0;i<4;++i)
                 {
@@ -441,6 +468,21 @@ public:
         rollBars.setSelectedId(4,juce::dontSendNotification);
         rollRange.setSelectedId(24,juce::dontSendNotification);
         for(auto* c:{&rollDivision,&rollBars,&rollRange}){c->onChange=[this]{repaint();};addAndMakeVisible(*c);}
+        syncSource.addItem("Host",1);syncSource.addItem("Internal",2);
+        for(int sig:MotionSyncSettings::signatures)syncSignature.addItem(juce::String(sig/10)+"/"+juce::String(sig%10),sig);
+        for(int d:{4,8,16,32})syncGrid.addItem("1/"+juce::String(d),d);
+        for(auto* c:{&syncSource,&syncSignature,&syncGrid})addAndMakeVisible(*c);
+        syncSource.onChange=[this]{remember();p.internalSync.store(syncSource.getSelectedId()==2);refreshSync();};
+        syncSignature.onChange=[this]{remember();p.internalSignature.store(syncSignature.getSelectedId());};
+        syncGrid.onChange=[this]{remember();p.syncDivision.store(syncGrid.getSelectedId());};
+        tempo.setSliderStyle(juce::Slider::IncDecButtons);tempo.setTextBoxStyle(juce::Slider::TextBoxLeft,false,54,18);
+        tempo.setRange(20,400,.01);tempo.setNumDecimalPlacesToDisplay(2);tempo.setDoubleClickReturnValue(true,120);
+        tempo.onDragStart=[this]{tempoDragging=true;remember();};
+        tempo.onDragEnd=[this]{tempoDragging=false;};
+        tempo.onValueChange=[this]{if(!p.internalSync.load())return;if(!tempoDragging)remember();p.internalBpm.store((int)std::lround(tempo.getValue()*100));};
+        addAndMakeVisible(tempo);
+        tap.setButtonText("TAP");tap.onClick=[this]{if(!p.internalSync.load())return;const int bpm=tapHistory.tap(juce::Time::getMillisecondCounterHiRes());if(bpm>0){remember();p.internalBpm.store(bpm);refreshSync();}};
+        addAndMakeVisible(tap);refreshSync();
         addAndMakeVisible(browserButton);
         browserButton.onClick=[this]{browser.open();browser.setVisible(true);updateRollVisibility();browser.toFront(false);};
         headerSave.onClick=[this]{browserButton.onClick();browser.focusSaveName();};
@@ -597,7 +639,7 @@ public:
         for(auto* box:{&language,&scale,&channelBox})if(!motionCheckComboText(*box,report)||!motionCheckComboOptions(*box,report))return false;
         if(!motionCheckComboText(preset,report)||!motionCheckComboOptions(preset,report,4))return false;
         if(library&&!browser.qualify(report))return false;
-        if(!library&&active==0)for(auto* box:{&rollDivision,&rollBars,&rollRange})if(!motionCheckComboOptions(*box,report)||!motionCheckComboText(*box,report))return false;
+        if(!library&&active==0)for(auto* box:{&rollDivision,&rollBars,&rollRange,&syncSource,&syncSignature,&syncGrid})if(!motionCheckComboOptions(*box,report)||!motionCheckComboText(*box,report))return false;
         if(scale.getSelectedId()!=scaleChoice||language.getSelectedId()!=(fr?1:2)){report+="Selection mismatch";return false;}
         return true;
     }
@@ -650,6 +692,13 @@ public:
         for(auto* box:{&rollDivision,&rollBars,&rollRange})box->setBounds(controls.removeFromLeft(70).reduced(2,1));
         auto gr=homeGlobalPanel(body).reduced(5);gr.removeFromTop(19);gr.removeFromBottom(24);
         for(int i=0;i<4;++i){auto cell=gr.removeFromLeft(gr.getWidth()/(4-i));globalKnobs[(size_t)i].setBounds(cell.reduced(2,0));}
+        auto sr=homeTempoPanel(body).reduced(5);sr.removeFromTop(17);sr.removeFromBottom(13);
+        auto top=sr.removeFromTop(sr.getHeight()/2);
+        syncSource.setBounds(top.removeFromLeft(top.getWidth()*42/100).reduced(1,1));
+        syncSignature.setBounds(top.removeFromLeft(top.getWidth()/2).reduced(1,1));
+        syncGrid.setBounds(top.reduced(1,1));
+        tap.setBounds(sr.removeFromRight(sr.getWidth()/4).reduced(1,1));
+        tempo.setBounds(sr.reduced(1,1));
         updateRollVisibility();
     }
     void paint(juce::Graphics& g) override
@@ -721,7 +770,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.2",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.3",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -776,12 +825,31 @@ private:
         const bool show=active==0&&!browser.isVisible();
         for(auto* c:{&rollDivision,&rollBars,&rollRange})c->setVisible(show);
         for(auto& m:globalKnobs)m.setVisible(show);
+        for(auto* c:{&syncSource,&syncSignature,&syncGrid})c->setVisible(show);
+        tempo.setVisible(show);tap.setVisible(show);
     }
     juce::Rectangle<int> homeGlobalPanel(juce::Rectangle<int> body) const
     {
         auto right=body.removeFromRight(body.getWidth()*30/100);
-        right.removeFromTop(right.getHeight()*38/100);right.removeFromTop(4);
-        return right.removeFromTop(right.getHeight()*52/100);
+        right.removeFromTop(right.getHeight()*30/100);right.removeFromTop(4);
+        return right.removeFromTop(right.getHeight()*49/100);
+    }
+    juce::Rectangle<int> homeTempoPanel(juce::Rectangle<int> body) const
+    {
+        auto right=body.removeFromRight(body.getWidth()*30/100);
+        right.removeFromTop(right.getHeight()*30/100);right.removeFromTop(4);
+        right.removeFromTop(right.getHeight()*49/100);right.removeFromTop(4);
+        return right;
+    }
+    void refreshSync()
+    {
+        const auto settings=p.syncSettings();
+        syncSource.setSelectedId(settings.internal?2:1,juce::dontSendNotification);
+        syncSignature.setSelectedId(settings.signature,juce::dontSendNotification);
+        syncGrid.setSelectedId(settings.division,juce::dontSendNotification);
+        const int effective=p.transport.bpm100.load();
+        if(!tempoDragging)tempo.setValue(settings.internal||effective<=0?settings.bpm100/100.0:effective/100.0,juce::dontSendNotification);
+        tempo.setEnabled(settings.internal);tap.setEnabled(settings.internal);syncSignature.setEnabled(settings.internal);
     }
     juce::Rectangle<int> homeRollHeader(juce::Rectangle<int> body) const
     {
@@ -894,11 +962,11 @@ private:
         panel(g,r);auto roll=r.reduced(5);
         auto heading=roll.removeFromTop(23);heading.removeFromRight(210);
         const auto timing=MotionGrid::make(p.transport.bpm100.load(),p.transport.numerator.load(),p.transport.denominator.load(),rollBars.getSelectedId(),p.transport.barPhaseMs.load());
-        homeTitle(g,heading,"PIANO ROLL MIDI",timing.hostPhase?tr(u8"GRILLE H\u00d4TE","HOST GRID"):timing.hostTempo?tr("TEMPO HOTE","HOST TEMPO"):tr(u8"GRILLE ESTIM\u00c9E","ESTIMATED GRID"));
+        homeTitle(g,heading,"PIANO ROLL MIDI",p.effectiveInternal.load()?tr("GRILLE INT.","INTERNAL GRID"):timing.hostPhase?tr(u8"GRILLE H\u00d4TE","HOST GRID"):tr("TEMPO HOTE","HOST TEMPO"));
         drawTrace(g,roll,p.outputTrace,true,true);
         auto input=monitors.removeFromLeft((monitors.getWidth()-4)/2);monitors.removeFromLeft(4);
         drawMonitorPanel(g,input,p.inputTrace,true);drawMonitorPanel(g,monitors,p.outputTrace,false);
-        auto macro=right.removeFromTop(right.getHeight()*38/100);right.removeFromTop(4);
+        auto macro=right.removeFromTop(right.getHeight()*30/100);right.removeFromTop(4);
         panel(g,macro);macro=macro.reduced(5);
         homeTitle(g,macro.removeFromTop(19),tr("MACROS DE PERFORMANCE","PERFORMANCE MACROS"),"CC 20-23");
         const char* fr[]={u8"\u00c9NERGIE",u8"DENSIT\u00c9","LARGEUR","MORPH"};const char* en[]={"ENERGY","DENSITY","SPREAD","MORPH"};
@@ -916,7 +984,7 @@ private:
                 g.setFont(10.0f);g.drawFittedText("CC "+juce::String(20+i)+" | "+juce::String((val*100+63)/127)+"%",cell,juce::Justification::centredLeft,1);
             }
         }
-        auto global=right.removeFromTop(right.getHeight()*52/100);right.removeFromTop(4);
+        auto global=right.removeFromTop(right.getHeight()*49/100);right.removeFromTop(4);
         panel(g,global);global=global.reduced(5);
         homeTitle(g,global.removeFromTop(19),tr("PERFORMANCE GLOBALE","GLOBAL PERFORMANCE"),p.performance.bypass.load()?"BYPASS":"");
         auto labels=global.removeFromBottom(24);
@@ -930,14 +998,14 @@ private:
             g.drawFittedText(juce::String(p.performance.globalValues[i].load())+(i==0?" st":"%"),cell,juce::Justification::centred,1);
         }
         panel(g,right);right=right.reduced(5);
-        homeTitle(g,right.removeFromTop(19),"TEMPO & SYNC",p.transport.available.load()?tr(u8"H\u00d4TE","HOST"):tr("NON FOURNI","UNAVAILABLE"));
-        const int bpm=p.transport.bpm100.load(),n=p.transport.numerator.load(),d=p.transport.denominator.load();
-        auto row=right.removeFromTop(right.getHeight()/2);g.setColour(juce::Colour(0xff69e4e8));g.setFont(17.0f);
-        g.drawFittedText(bpm>0?juce::String(bpm/100.0,2)+" BPM":"- BPM",row.removeFromLeft(row.getWidth()/2),juce::Justification::centred,1);
-        g.setFont(11.0f);g.drawFittedText(n>0&&d>0?juce::String(n)+"/"+juce::String(d):"-/-",row,juce::Justification::centred,1);
-        g.setColour(juce::Colour(0xffaebdc9));g.setFont(10.0f);
+        const bool internal=p.internalSync.load(),fallback=!internal&&p.effectiveInternal.load();
+        homeTitle(g,right.removeFromTop(17),"TEMPO & SYNC",fallback?tr("REPLI INT.","INT. FALLBACK"):internal?tr("INTERNE","INTERNAL"):tr(u8"H\u00d4TE","HOST"));
+        auto status=right.removeFromBottom(13);
+        const int n=p.transport.numerator.load(),d=p.transport.denominator.load();
         auto number=[](int v){return v>=0?juce::String(v):juce::String("-");};
-        g.drawFittedText((p.transport.available.load()?(p.transport.playing.load()?tr("LECTURE","PLAY"):tr(u8"ARR\u00caT","STOP")):juce::String("-"))+" | "+number(p.transport.bar.load())+":"+number(p.transport.beat.load())+":"+number(p.transport.tick.load()),right,juce::Justification::centred,1);
+        g.setColour(juce::Colour(0xffaebdc9));g.setFont(9.0f);
+        g.drawFittedText((n>0&&d>0?juce::String(n)+"/"+juce::String(d):"-/-")+" | "+(p.transport.playing.load()?tr("LECTURE","PLAY"):tr(u8"ARR\u00caT","STOP"))+" | "+number(p.transport.bar.load())+":"+number(p.transport.beat.load())+":"+number(p.transport.tick.load()),status,juce::Justification::centred,1);
+
     }
     juce::String tr(const char* fr, const char* en) const
     { return juce::String::fromUTF8(p.french.load() ? fr : en); }
@@ -950,6 +1018,9 @@ private:
     void refreshLanguage()
     {
         displayedFrench = p.french.load();
+        syncSource.changeItemText(1,tr(u8"H\u00f4te","Host"));syncSource.changeItemText(2,tr("Interne","Internal"));
+        syncSource.setTooltip(tr("Source du tempo","Tempo source"));syncSignature.setTooltip(tr("Signature interne","Internal time signature"));syncGrid.setTooltip(tr("Division du Gate et du Swing","Gate and swing division"));
+        tempo.setTooltip(tr("Tempo interne (BPM)","Internal tempo (BPM)"));tap.setTooltip(tr("Taper le tempo interne","Tap internal tempo"));refreshSync();
         rollDivision.setTooltip(tr("Division rythmique de la grille","Grid division"));
         rollBars.setTooltip(tr("Zoom horizontal : mesures","Horizontal zoom: bars"));
         rollRange.setTooltip(tr("Zoom vertical : notes visibles","Vertical zoom: visible notes"));
@@ -980,8 +1051,8 @@ private:
     }
     using Values=PerformanceState::Values;
     using Snapshot=MotionSnapshot;
-    Snapshot snapshot() const {Snapshot v;v.values=p.performance.snapshot();v.globals=p.performance.globals();for(int i=0;i<4;++i){v.routes[i]=p.performance.routes[i].load();v.globalRoutes[i]=p.performance.globalRoutes[i].load();}v.channel=p.channel.load();v.bypass=p.performance.bypass.load();return v;}
-    void apply(Snapshot v){v.sanitize();p.performance.learnTarget.store(-1);learn.setToggleState(false,juce::dontSendNotification);if(p.channel.exchange(v.channel)!=v.channel){p.keys.reset();p.panicRequested.store(true);p.performance.dirty.fetch_or(15u);}p.performance.setBypass(v.bypass);for(int i=0;i<4;++i)p.performance.routes[i].store(v.routes[i]);p.performance.apply(v.values);for(int i=0;i<4;++i){p.performance.setGlobal(i,v.globals[i]);p.performance.globalRoutes[i].store(v.globalRoutes[i]);}}
+    Snapshot snapshot() const {Snapshot v;v.values=p.performance.snapshot();v.globals=p.performance.globals();for(int i=0;i<4;++i){v.routes[i]=p.performance.routes[i].load();v.globalRoutes[i]=p.performance.globalRoutes[i].load();}v.channel=p.channel.load();v.bypass=p.performance.bypass.load();v.sync=p.syncSettings();return v;}
+    void apply(Snapshot v){v.sanitize();p.setSync(v.sync);refreshSync();p.performance.learnTarget.store(-1);learn.setToggleState(false,juce::dontSendNotification);if(p.channel.exchange(v.channel)!=v.channel){p.keys.reset();p.panicRequested.store(true);p.performance.dirty.fetch_or(15u);}p.performance.setBypass(v.bypass);for(int i=0;i<4;++i)p.performance.routes[i].store(v.routes[i]);p.performance.apply(v.values);for(int i=0;i<4;++i){p.performance.setGlobal(i,v.globals[i]);p.performance.globalRoutes[i].store(v.globalRoutes[i]);}}
     juce::PopupMenu macroMenu(int i)
     {
         juce::PopupMenu menu;
@@ -1089,6 +1160,7 @@ private:
     void timerCallback() override
     {
         if (displayedFrench != p.french.load()) refreshLanguage();
+        refreshSync();
         if(scale.getSelectedId()!=p.uiScale.load())
         {scale.setSelectedId(p.uiScale.load(),juce::dontSendNotification);applyScale();}
         bypass.setToggleState(p.performance.bypass.load(),juce::dontSendNotification);
@@ -1144,6 +1216,11 @@ private:
     MotionKeyboard keyboard;
     juce::Slider pitchWheel, modWheel;
     juce::ComboBox channelBox, language, preset, scale,rollDivision,rollBars,rollRange;
+    juce::ComboBox syncSource,syncSignature,syncGrid;
+    juce::Slider tempo;
+    juce::TextButton tap;
+    MotionTap tapHistory;
+    bool tempoDragging=false;
     juce::TextButton panic, learn, prev, next, undo, redo, compareA, compareB, bypass, clearLearn;
     Snapshot bankA{},bankB{};
     std::vector<Snapshot> undoHistory,redoHistory;
