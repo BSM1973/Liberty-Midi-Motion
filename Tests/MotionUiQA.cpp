@@ -597,6 +597,23 @@ int main(int argc,char** argv)
         ev.clear();tempoUnit->process(ev,8000,48000,60,1000.0/24000.0,timing,false,false);
         bool firstOff=false,repeatOn=false,repeatOff=false;for(auto event:ev){auto m=event.getMessage();firstOff|=m.isNoteOff()&&event.samplePosition==1000;repeatOn|=m.isNoteOn()&&event.samplePosition==4000;repeatOff|=m.isNoteOff()&&event.samplePosition==7000;}if(!firstOff||!repeatOn||!repeatOff)return 184;
     }
+    std::cerr<<"[NativeGeometry] SEQ pattern bank and transforms"<<std::endl;
+    {
+        auto bank=motionDefaultSeqBank();for(int i=0;i<16;++i){if(bank[i].slot!=i||bank[i].enabled)return 185;for(int j=0;j<i;++j)if(bank[i].steps==bank[j].steps)return 186;}
+        auto proc=std::make_unique<MotionProcessor>();auto v=bank[3];v.enabled=true;v.steps[7]={false,-9,113,36,47,3};proc->setSeqConfiguration(v,bank);
+        proc->selectSeqSlot(8);if(!proc->seqSettings().enabled||proc->seqSettings().slot!=8||proc->seqSettings().steps!=bank[8].steps)return 187;
+        proc->selectSeqSlot(3);if(proc->seqSettings()!=v)return 188;
+        auto x=v;std::uint32_t rng=0x5942a1b3u;motionTransformSeq(x,4,rng);motionTransformSeq(x,5,rng);if(x!=v)return 189;
+        motionTransformSeq(x,6,rng);motionTransformSeq(x,6,rng);motionTransformSeq(x,7,rng);motionTransformSeq(x,7,rng);if(x!=v)return 190;
+        x.randomAmount=0;auto unchanged=x;motionTransformSeq(x,3,rng);if(x!=unchanged)return 191;
+        x.randomAmount=100;auto prior=x;motionTransformSeq(x,3,rng);if(x.steps==prior.steps)return 192;
+        juce::MemoryBlock state;proc->getStateInformation(state);auto restored=std::make_unique<MotionProcessor>();restored->setStateInformation(state.getData(),(int)state.getSize());
+        MotionSeqSettings a,b;MotionSeqBank aa,bb;proc->readSeqConfiguration(a,aa);restored->readSeqConfiguration(b,bb);if(a!=b||aa!=bb)return 193;
+        std::atomic<bool> done{false};std::thread writer([&]{for(int i=0;i<512;++i)proc->selectSeqSlot(i%16);done.store(true);});
+        aa[3]=motionSeqStored(v,3);bool coherent=true;int reads=0;
+        do{proc->updateAudioSeq();auto data=proc->audioSeq;if(data.slot<0||data.slot>=16||data.steps!=aa[data.slot].steps||data.feelPack()!=aa[data.slot].feelPack())coherent=false;++reads;}while(!done.load()||reads<512);
+        writer.join();if(!coherent)return 194;
+    }
     std::cerr<<"[NativeGeometry] editor and presets"<<std::endl;
     auto visualProcessorStorage=std::make_unique<MotionProcessor>();auto& visualProcessor=*visualProcessorStorage;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
@@ -608,6 +625,7 @@ int main(int argc,char** argv)
         if(!headerEditor.qualifyArpDynamics(workflowReport)){std::cerr<<workflowReport.toStdString();return 115;}
         if(!headerEditor.qualifyArpPatternWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 121;}
         if(!headerEditor.qualifyAdvancedPattern(workflowReport)){std::cerr<<workflowReport.toStdString();return 134;}
+        if(!headerEditor.qualifySeqBankWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 195;}
         if(!headerEditor.qualifySeqWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 174;}
         if(!headerEditor.qualifyWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 14;}
     }
@@ -710,7 +728,7 @@ int main(int argc,char** argv)
         {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 137;stream.flush();}
         if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 138;
     }
-    {MotionSeqSettings v;v.enabled=true;for(int i=0;i<16;++i){v.steps[i].on=i%3!=1;v.steps[i].pitch=(i%5)*3;v.steps[i].velocity=60+i*4;v.steps[i].gate=40+i*3;v.steps[i].probability=i%5==0?50:100;v.steps[i].ratchet=1+i%4;}v.swing=20;captureProcessor.setSeq(v);}
+    {MotionSeqSettings v;v.enabled=true;for(int i=0;i<16;++i){v.steps[i].on=i%3!=1;v.steps[i].pitch=(i%5)*3;v.steps[i].velocity=60+i*4;v.steps[i].gate=40+i*3;v.steps[i].probability=i%5==0?50:100;v.steps[i].ratchet=1+i%4;}v.swing=20;v.slot=3;captureProcessor.setSeq(v);}
     for(int i=0;i<16;++i){juce::MidiBuffer events;if(i==0)events.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);captureProcessor.processBlock(captureAudio,events);}
     for(int i=0;i<6;++i)for(bool fr:{true,false})
     {

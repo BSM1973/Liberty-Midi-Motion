@@ -14,6 +14,18 @@ inline MotionSeqSettings motionReadSeq(const juce::XmlElement& x)
 {
     MotionSeqSettings seq;if(auto* node=x.getChildByName("StepSequencer")){seq.read((unsigned)node->getIntAttribute("settings",(int)seq.pack()));seq.readFeel((unsigned)node->getIntAttribute("feel",(int)seq.feelPack()));for(int i=0;i<16;++i)seq.steps[i]=MotionSeqStep::decode((unsigned)node->getIntAttribute("s"+juce::String(i),(int)seq.steps[i].pack()));}seq.sanitize();return seq;
 }
+inline void motionWriteSeqBank(juce::XmlElement& x,const MotionSeqBank& bank)
+{
+    auto* node=x.createNewChildElement("SeqBank");
+    for(int i=0;i<16;++i){auto* slot=node->createNewChildElement("Slot");slot->setAttribute("id",i);motionWriteSeq(*slot,bank[i]);}
+}
+inline MotionSeqBank motionReadSeqBank(const juce::XmlElement& x,const MotionSeqSettings& seq)
+{
+    auto bank=motionDefaultSeqBank();
+    if(auto* node=x.getChildByName("SeqBank"))for(auto* child=node->getFirstChildElement();child;child=child->getNextElement())
+    {const int i=child->getIntAttribute("id",-1);if(child->hasTagName("Slot")&&i>=0&&i<16)bank[i]=motionSeqStored(motionReadSeq(*child),i);}
+    bank[seq.slot]=motionSeqStored(seq,seq.slot);return bank;
+}
 inline void motionWriteArpBank(juce::XmlElement& x,const MotionArpBank& bank)
 {
     auto* node=x.createNewChildElement("ArpBank");
@@ -158,7 +170,7 @@ public:
             e.state.channel=xml->getIntAttribute("channel",1);e.state.bypass=xml->getBoolAttribute("bypass");
             e.state.sync.internal=xml->getBoolAttribute("internal",false);e.state.sync.bpm100=xml->getIntAttribute("bpm100",12000);e.state.sync.signature=xml->getIntAttribute("signature",44);e.state.sync.division=xml->getIntAttribute("division",16);
             e.state.arp=MotionArpSettings::decode(xml->getIntAttribute("arp",MotionArpSettings{}.pack()),xml->getIntAttribute("arpDynamics",MotionArpSettings{}.dynamicsPack()));
-            e.state.arpBank=motionReadArpBank(*xml);e.state.seq=motionReadSeq(*xml);
+            e.state.arpBank=motionReadArpBank(*xml);e.state.seq=motionReadSeq(*xml);e.state.seqBank=motionReadSeqBank(*xml,e.state.seq);
             e.state.sanitize();entries.push_back(e);
         }
         favorites.clear();
@@ -264,7 +276,7 @@ private:
         if(label.isEmpty()||!capture){status.setText(tr("Nom requis","Name required"),juce::dontSendNotification);return;}
         auto dir=directory();auto id=juce::Uuid().toString();
         auto state=capture();state.sanitize();
-        juce::XmlElement x("MotionPreset");x.setAttribute("name",label);x.setAttribute("channel",state.channel);x.setAttribute("bypass",state.bypass);x.setAttribute("internal",state.sync.internal);x.setAttribute("bpm100",state.sync.bpm100);x.setAttribute("signature",state.sync.signature);x.setAttribute("division",state.sync.division);x.setAttribute("arp",state.arp.pack());x.setAttribute("arpDynamics",state.arp.dynamicsPack());motionWriteArpBank(x,state.arpBank);motionWriteSeq(x,state.seq);
+        juce::XmlElement x("MotionPreset");x.setAttribute("name",label);x.setAttribute("channel",state.channel);x.setAttribute("bypass",state.bypass);x.setAttribute("internal",state.sync.internal);x.setAttribute("bpm100",state.sync.bpm100);x.setAttribute("signature",state.sync.signature);x.setAttribute("division",state.sync.division);x.setAttribute("arp",state.arp.pack());x.setAttribute("arpDynamics",state.arp.dynamicsPack());motionWriteArpBank(x,state.arpBank);motionWriteSeq(x,state.seq);motionWriteSeqBank(x,state.seqBank);
         for(int i=0;i<4;++i){x.setAttribute("v"+juce::String(i),state.values[i]);x.setAttribute("r"+juce::String(i),state.routes[i]);x.setAttribute("g"+juce::String(i),state.globals[i]);x.setAttribute("gr"+juce::String(i),state.globalRoutes[i]);x.setAttribute("map"+juce::String(i),state.maps[i]);x.setAttribute("matrix"+juce::String(i),state.matrix[i]);}
         if(!dir.createDirectory().wasOk()||!dir.getChildFile(id+".motionpreset").replaceWithText(x.toString()))
         {status.setText(tr("Erreur de sauvegarde","Save failed"),juce::dontSendNotification);return;}
