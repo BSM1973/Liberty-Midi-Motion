@@ -300,6 +300,25 @@ int main(int argc,char** argv)
     multiLearn.processBlock(learnAudio,burst);
     for(int i=0;i<8;++i){if(multiLearn.performance.routeFor(i).load()!=198+i)return 79;}
     if(multiLearn.performance.snapshot()!=PerformanceState::Values{127,127,127,127}||multiLearn.performance.globals()!=PerformanceState::globalMax)return 80;
+    std::cerr<<"[NativeGeometry] arpeggiator MIDI"<<std::endl;
+    auto arpStorage=std::make_unique<MotionArpEngine>();auto& arp=*arpStorage;arp.prepare();
+    juce::MidiBuffer arpMidi;arpMidi.ensureSize(65536);
+    arpMidi.addEvent(juce::MidiMessage::noteOn(2,67,(juce::uint8)100),0);
+    arpMidi.addEvent(juce::MidiMessage::noteOn(2,60,(juce::uint8)90),0);
+    arpMidi.addEvent(juce::MidiMessage::noteOn(2,64,(juce::uint8)80),0);
+    MotionArpSettings arps{true,4,1,0,50};
+    arp.process(arpMidi,6000,48000,120,0,arps,false,false);
+    int first=0,firstOff=0;for(auto event:arpMidi){const auto m=event.getMessage();if(m.isNoteOn()){if(m.getNoteNumber()!=60||m.getChannel()!=2||event.samplePosition!=0)return 82;++first;}if(m.isNoteOff()&&m.getNoteNumber()==60&&event.samplePosition==3000)++firstOff;}
+    if(first!=1||firstOff!=1)return 83;
+    arpMidi.clear();arp.process(arpMidi,6000,48000,120,.25,arps,false,false);
+    int second=0;for(auto event:arpMidi)if(event.getMessage().isNoteOn()&&event.getMessage().getNoteNumber()==64&&event.samplePosition==0)++second;
+    if(second!=1)return 84;
+    arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::allNotesOff(2),0);arp.process(arpMidi,6000,48000,120,.5,arps,false,false);
+    for(auto event:arpMidi)if(event.getMessage().isNoteOn())return 85;
+    if(arp.heldKeys.load()!=0)return 86;
+    auto arpProc=std::make_unique<MotionProcessor>();arpProc->setArp(arps);juce::MemoryBlock arpState;arpProc->getStateInformation(arpState);
+    auto arpRestore=std::make_unique<MotionProcessor>();arpRestore->setStateInformation(arpState.getData(),(int)arpState.getSize());
+    if(!(arpRestore->arpSettings()==arps))return 87;
     std::cerr<<"[NativeGeometry] editor and presets"<<std::endl;
     auto visualProcessorStorage=std::make_unique<MotionProcessor>();auto& visualProcessor=*visualProcessorStorage;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
@@ -374,6 +393,15 @@ int main(int argc,char** argv)
         auto file=dir.getChildFile(juce::String(labels[i])+"-"+(fr?"fr":"en")+"-matrix.png");
         {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 73;stream.flush();}
         if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 74;
+    }
+    for(int i=0;i<6;++i)for(bool fr:{true,false})
+    {
+        juce::String report;
+        if(!editor.qualifyArp(widths[i],heights[i],fr,report,scales[i])){std::cerr<<report.toStdString();return 88;}
+        auto image=editor.createComponentSnapshot(editor.getLocalBounds());if(!motionHasVisibleContent(image))return 89;
+        auto file=dir.getChildFile(juce::String(labels[i])+"-"+(fr?"fr":"en")+"-arp.png");
+        {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 90;stream.flush();}
+        if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 91;
     }
     std::cout<<"Native child geometry checks and PNG captures: "<<total<<"; plus 12 matrix and 4 context-menu item-render images\n";
     return total==24?0:6;
