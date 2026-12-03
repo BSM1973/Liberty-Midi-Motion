@@ -13,10 +13,11 @@ class MotionArpEngine
     struct Candidate{int note=0,ch=1,velocity=1,oct=0;std::uint64_t order=0;};
     std::array<Key,2048> held{};
     std::array<Candidate,16384> choices{};
-    std::array<Candidate,512> sounding{};
+    std::array<Candidate,512> sounding{},repeated{};
+    int repeatCount=0;std::int64_t repeatGrid=std::numeric_limits<std::int64_t>::min();
     std::array<bool,16> sustain{};
     std::uint64_t order=0,index=0;
-    std::uint32_t random=0x5c82a491u;
+    std::uint32_t random=0x5c82a491u,probRandom=0x76a43c91u;
     int soundingCount=0,heldCount=0,physicalCount=0,choiceCount=0;
     std::int64_t cursor=0,offAt=0;
     bool wasEnabled=false,prepared=false,resetPending=false,dirty=true,previousHold=false,previousLatch=false;
@@ -43,6 +44,7 @@ class MotionArpEngine
             sustain[ch-1]=false;
             for(int n=0;n<128;++n){auto& k=held[(ch-1)*128+n];if(k.count>0)--physicalCount;select(k,false);k=Key{};}
         }
+        int keep=0;for(int i=0;i<repeatCount;++i)if(channel!=0&&repeated[i].ch!=channel)repeated[keep++]=repeated[i];repeatCount=keep;
         if(!heldCount)index=0;
     }
     void prune(const MotionArpSettings& a,bool replaceLatch=false)
@@ -70,17 +72,34 @@ class MotionArpEngine
         scratch.addEvent(juce::MidiMessage::noteOn(c.ch,c.note,(juce::uint8)c.velocity),pos);
         sounding[soundingCount++]=c;playedNote.store(c.note);
     }
-    void step(int pos,std::int64_t t,double stepSamples,const MotionArpSettings& a)
+    void step(int pos,std::int64_t t,double stepSamples,const MotionArpSettings& a,std::int64_t grid,int pulse)
     {
         release(pos);
-        if(!heldCount)return;
+        if(!heldCount){repeatCount=0;return;}
+        if(pulse>0)
+        {
+            if(repeatGrid!=grid)return;
+            for(int i=0;i<repeatCount;++i)emit(repeated[i],pos);
+            offAt=t+std::max<std::int64_t>(1,(std::int64_t)std::llround(stepSamples*a.gate/100.0));
+            return;
+        }
+        repeatCount=0;repeatGrid=grid;
+        probRandom^=probRandom<<13;probRandom^=probRandom>>17;probRandom^=probRandom<<5;
+        if(a.probability==0||(a.probability<100&&probRandom%100u>=(unsigned)a.probability))
+        {++index;playedStep.store((int)((index-1)%32));playedNote.store(-1);return;}
+        auto generate=[&](Candidate c)
+        {
+            const int emphasis=grid%4==0?100+a.accent:100;
+            c.velocity=std::clamp((c.velocity*a.velocity*emphasis+5000)/10000,1,127);
+            if(repeatCount<512){repeated[repeatCount++]=c;emit(c,pos);}
+        };
         if(a.mode==6)
         {
             const int oct=(int)(index%(unsigned)a.octaves);
             for(int pitch=0;pitch+oct*12<128;++pitch)for(int ch=1;ch<=16;++ch)
             {
                 const auto& k=held[(ch-1)*128+pitch];
-                if(k.selected)emit({pitch+oct*12,ch,k.velocity,oct,k.order},pos);
+                if(k.selected)generate({pitch+oct*12,ch,k.velocity,oct,k.order});
             }
         }
         else
@@ -97,7 +116,7 @@ class MotionArpEngine
                 if(a.mode==3)which=n-1-which;
             }
             else {which=(int)(index%(unsigned)n);if(a.mode==1)which=n-1-which;}
-            emit(choices[which],pos);
+            generate(choices[which]);
         }
         ++index;offAt=t+std::max<std::int64_t>(1,(std::int64_t)std::llround(stepSamples*a.gate/100.0));
         playedStep.store((int)((index-1)%32));
@@ -118,9 +137,9 @@ public:
         }
         resetPending=false;wasEnabled=enabled;
         if(!enabled){for(auto e:midi)scratch.addEvent(e.getMessage(),e.samplePosition);midi.swapWith(scratch);heldKeys.store(0);cursor+=samples;return;}
-        if(a.mode!=previousMode||a.octaves!=previousOctaves){index=0;previousMode=a.mode;previousOctaves=a.octaves;dirty=true;}
+        if(a.mode!=previousMode||a.octaves!=previousOctaves){index=0;repeatCount=0;previousMode=a.mode;previousOctaves=a.octaves;dirty=true;}
         if(a.hold!=previousHold||a.latch!=previousLatch){prune(a);previousHold=a.hold;previousLatch=a.latch;}
-        if(!heldCount){release(0);index=0;playedNote.store(-1);playedStep.store(-1);}
+        if(!heldCount){release(0);repeatCount=0;index=0;playedNote.store(-1);playedStep.store(-1);}
         bpm=std::clamp(bpm,20.0,400.0);sampleRate=std::max(1.0,sampleRate);
         if(soundingCount&&previousBpm>0&&offAt>cursor&&!discontinuity&&bpm!=previousBpm)
             offAt=cursor+std::max<std::int64_t>(1,(std::int64_t)std::llround((offAt-cursor)*previousBpm/bpm));
@@ -128,8 +147,14 @@ public:
         const double qStep=MotionArpSettings::quarters[(size_t)a.rate];
         const double perSample=bpm/(60.0*sampleRate),stepSamples=qStep/perSample;
         if(!std::isfinite(quarter))quarter=cursor*perSample;
-        double nextQ=std::ceil(quarter/qStep-1e-9)*qStep;
-        auto nextPosition=[&](){return (int)std::clamp(std::ceil((nextQ-quarter)/perSample-1e-7),0.0,(double)std::numeric_limits<int>::max());};
+        // Grid positions are recomputed from musical phase, including odd-step swing.
+        auto gridQ=[&](std::int64_t g){return (g+(g%2!=0?a.swing/100.0:0.0))*qStep;};
+        auto intervalQ=[&](std::int64_t g){return (gridQ(g+1)-gridQ(g))/a.repeat;};
+        auto grid=(std::int64_t)std::floor(quarter/qStep)-1;int pulse=0;
+        auto eventQ=[&](){return gridQ(grid)+pulse*intervalQ(grid);};
+        auto advance=[&](){if(++pulse>=a.repeat){pulse=0;++grid;}};
+        while(eventQ()<quarter-1e-9)advance();
+        auto nextPosition=[&](){return (int)std::clamp(std::ceil((eventQ()-quarter)/perSample-1e-7),0.0,(double)std::numeric_limits<int>::max());};
         int next=nextPosition();
         auto it=midi.begin(),end=midi.end();
         int pos=0;
@@ -164,8 +189,8 @@ public:
                     scratch.addEvent(m,pos);
                 }
             }
-            if(!heldCount){release(pos);index=0;playedNote.store(-1);playedStep.store(-1);}
-            if(pos>=next){if(heldCount)step(pos,t,stepSamples,a);nextQ+=qStep;next=nextPosition();}
+            if(!heldCount){release(pos);repeatCount=0;index=0;playedNote.store(-1);playedStep.store(-1);}
+            if(pos>=next){if(heldCount)step(pos,t,intervalQ(grid)/perSample,a,grid,pulse);advance();next=nextPosition();}
             int upcoming=samples;
             if(it!=end)upcoming=std::min(upcoming,(*it).samplePosition);
             upcoming=std::min(upcoming,next);

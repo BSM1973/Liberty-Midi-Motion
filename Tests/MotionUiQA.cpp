@@ -357,6 +357,38 @@ int main(int argc,char** argv)
     tempoArp->process(arpMidi,1000,48000,120,0,{true,4,1,0,50},false,false);
     arpMidi.clear();tempoArp->process(arpMidi,4800,48000,60,1000.0/24000,{true,4,1,0,50},false,false);
     bool retimedArp=false;for(auto e:arpMidi)retimedArp|=e.getMessage().isNoteOff()&&e.samplePosition==4000;if(!retimedArp)return 106;
+    std::cerr<<"[NativeGeometry] ARP dynamics and timing"<<std::endl;
+    {
+        auto dynamics=std::make_unique<MotionArpEngine>();dynamics->prepare();
+        MotionArpSettings ds{true,4,1,0,50};ds.swing=25;ds.repeat=2;ds.velocity=50;ds.accent=50;
+        juce::MidiBuffer ev;ev.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);
+        ev.addEvent(juce::MidiMessage::noteOn(1,64,(juce::uint8)80),0);
+        dynamics->process(ev,12000,48000,120,0,ds,false,false);
+        const int positions[]={0,3750,7500,9750},notes[]={60,60,64,64},vels[]={75,75,40,40},offPositions[]={1875,5625,8625,10875};int on=0,off=0;
+        for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOn()){if(on>=4||event.samplePosition!=positions[on]||m.getNoteNumber()!=notes[on]||m.getVelocity()!=vels[on])return 107;++on;}if(m.isNoteOff()){if(off>=4||event.samplePosition!=offPositions[off])return 108;++off;}}
+        if(on!=4||off!=4)return 109;
+        ds.probability=0;ev.clear();dynamics->process(ev,12000,48000,120,.5,ds,false,false);for(auto e:ev)if(e.getMessage().isNoteOn())return 110;
+        auto restored=MotionArpSettings::decode(ds.pack(),ds.dynamicsPack());if(!(restored==ds))return 111;
+        auto proc=std::make_unique<MotionProcessor>();proc->setArp(ds);juce::MemoryBlock state;proc->getStateInformation(state);auto restoredProc=std::make_unique<MotionProcessor>();restoredProc->setStateInformation(state.getData(),(int)state.getSize());if(!(restoredProc->arpSettings()==ds))return 112;
+    }
+    // Real active ARP processing, 16 channels, seven buffers at 48 kHz, 32 notes per channel in chord mode.
+    juce::String arpTiming="buffer_samples,blocks,mean_us,max_us,note_on,note_off\n";
+    for(int buffer:{32,64,128,256,512,1024,2048})
+    {
+        auto load=std::make_unique<MotionArpEngine>();load->prepare();
+        MotionArpSettings ds{true,4,1,6,50};ds.repeat=2;
+        juce::MidiBuffer ev;ev.ensureSize(65536);int blocks=0,on=0,off=0;double total=0,peak=0;
+        for(int t=0;t<24000;t+=buffer)
+        {
+            ev.clear();if(t==0)for(int ch=1;ch<=16;++ch)for(int n=36;n<68;++n)ev.addEvent(juce::MidiMessage::noteOn(ch,n,(juce::uint8)100),0);
+            const int size=std::min(buffer,24000-t);auto begin=juce::Time::getMillisecondCounterHiRes();load->process(ev,size,48000,120,t/24000.0,ds,false,false);
+            const double us=(juce::Time::getMillisecondCounterHiRes()-begin)*1000.0;total+=us;peak=std::max(peak,us);++blocks;
+            for(auto e:ev){if(e.getMessage().isNoteOn())++on;if(e.getMessage().isNoteOff())++off;}
+        }
+        if(on!=4096||off!=4096)return 113;
+        arpTiming+=juce::String(buffer)+","+juce::String(blocks)+","+juce::String(total/blocks,3)+","+juce::String(peak,3)+","+juce::String(on)+","+juce::String(off)+"\n";
+    }
+    if(!dir.getChildFile("arp-timing.csv").replaceWithText(arpTiming))return 114;
     std::cerr<<"[NativeGeometry] editor and presets"<<std::endl;
     auto visualProcessorStorage=std::make_unique<MotionProcessor>();auto& visualProcessor=*visualProcessorStorage;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
@@ -365,6 +397,7 @@ int main(int argc,char** argv)
         auto headerEditorStorage=std::make_unique<MotionEditor>(visualProcessor,headerDirectory);auto& headerEditor=*headerEditorStorage;
         if(!headerEditor.qualifyMacroRouting(workflowReport)){std::cerr<<workflowReport.toStdString();return 65;}
         if(!headerEditor.qualifyMatrixWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 70;}
+        if(!headerEditor.qualifyArpDynamics(workflowReport)){std::cerr<<workflowReport.toStdString();return 115;}
         if(!headerEditor.qualifyWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 14;}
     }
     {

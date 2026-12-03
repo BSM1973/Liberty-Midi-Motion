@@ -19,9 +19,9 @@ public:
     PerformanceState performance;
     MotionGlobalEngine globalEngine;
     MotionArpEngine arpEngine;
-    std::atomic<int> arpState{MotionArpSettings{}.pack()};
-    MotionArpSettings arpSettings()const noexcept{return MotionArpSettings::unpack(arpState.load());}
-    void setArp(MotionArpSettings a)noexcept{a.sanitize();arpState.store(a.pack());}
+    std::atomic<std::uint64_t> arpState{(std::uint64_t)(unsigned)MotionArpSettings{}.pack()|((std::uint64_t)(unsigned)MotionArpSettings{}.dynamicsPack()<<32)};
+    MotionArpSettings arpSettings()const noexcept{const auto v=arpState.load();return MotionArpSettings::decode((int)(v&0xffffffffu),(int)(v>>32));}
+    void setArp(MotionArpSettings a)noexcept{a.sanitize();arpState.store((std::uint64_t)(unsigned)a.pack()|((std::uint64_t)(unsigned)a.dynamicsPack()<<32));}
     MotionClock clock;
     std::atomic<bool> internalSync{false},effectiveInternal{true};
     std::atomic<int> internalBpm{12000},internalSignature{44},syncDivision{16};
@@ -162,7 +162,7 @@ public:
         state.setAttribute("language", french.load() ? "fr" : "en");
         state.setAttribute("channel", channel.load());
         state.setAttribute("scale",uiScale.load());
-        state.setAttribute("bypass",performance.bypass.load());state.setAttribute("arp",arpSettings().pack());
+        state.setAttribute("bypass",performance.bypass.load());const auto arp=arpSettings();state.setAttribute("arp",arp.pack());state.setAttribute("arpDynamics",arp.dynamicsPack());
         const auto sync=syncSettings();state.setAttribute("internal",sync.internal);state.setAttribute("bpm100",sync.bpm100);state.setAttribute("signature",sync.signature);state.setAttribute("division",sync.division);
         for(int i=0;i<4;++i)
         {
@@ -184,7 +184,7 @@ public:
                 channel.store(juce::jlimit(1, 16, state->getIntAttribute("channel", 1)));
                 const int scale=state->getIntAttribute("scale",100);
                 uiScale.store(scale==75||scale==125||scale==150?scale:100);
-                performance.setBypass(state->getBoolAttribute("bypass",false));setArp(MotionArpSettings::unpack(state->getIntAttribute("arp",MotionArpSettings{}.pack())));
+                performance.setBypass(state->getBoolAttribute("bypass",false));setArp(MotionArpSettings::decode(state->getIntAttribute("arp",MotionArpSettings{}.pack()),state->getIntAttribute("arpDynamics",MotionArpSettings{}.dynamicsPack())));
                 setSync({state->getBoolAttribute("internal",false),state->getIntAttribute("bpm100",12000),state->getIntAttribute("signature",44),state->getIntAttribute("division",16)});
                 performance.learnTarget.store(-1);
                 for(int i=0;i<4;++i)
@@ -726,6 +726,16 @@ public:
         historyStep(redoHistory,undoHistory);if(PerformanceState::curve(p.performance.routeAt(0))!=2){report+="Matrix redo";return false;}
         apply(initial);undoHistory.clear();redoHistory.clear();matrixClose.onClick();timerCallback();return true;
     }
+    bool qualifyArpDynamics(juce::String& report)
+    {
+        const auto initial=snapshot();
+        const int values[]={55,25,135,3,78,40};
+        for(int i=0;i<6;++i){arpDynamics[i].setValue(values[i],juce::dontSendNotification);arpDynamics[i].onValueChange();}
+        for(int i=0;i<6;++i)if(p.arpSettings().dynamic(i)!=values[i]){report+="ARP dynamics callback";return false;}
+        historyStep(undoHistory,redoHistory);if(p.arpSettings().accent==40){report+="ARP dynamics undo";return false;}
+        historyStep(redoHistory,undoHistory);if(p.arpSettings().accent!=40){report+="ARP dynamics redo";return false;}
+        apply(initial);undoHistory.clear();redoHistory.clear();timerCallback();return true;
+    }
     bool qualifyArp(int w,int h,bool fr,juce::String& report,int scaleChoice=100)
     {
         active=1;tabs[1].setToggleState(true,juce::dontSendNotification);
@@ -885,7 +895,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.3.1",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.3.2",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -940,7 +950,7 @@ private:
     void updateRollVisibility()
     {
         const bool arpShow=active==1&&!browser.isVisible();
-        arpOn.setVisible(arpShow);arpGate.setVisible(arpShow);
+        arpOn.setVisible(arpShow);for(auto& knob:arpDynamics)knob.setVisible(arpShow);
         for(auto& b:arpRates)b.setVisible(arpShow);for(auto& b:arpOctaves)b.setVisible(arpShow);for(auto& b:arpModes)b.setVisible(arpShow);for(auto& b:arpFlags)b.setVisible(arpShow);
         const bool matrixShow=active==0&&!browser.isVisible()&&matrixOpen;
         matrixClose.setVisible(matrixShow);matrixSource.setVisible(matrixShow);
@@ -966,10 +976,17 @@ private:
         for(int i=0;i<12;++i){auto& b=arpRates[i];setup(b);b.setButtonText(rates[i]);b.onClick=[this,i]{auto a=p.arpSettings();remember();a.rate=i;p.setArp(a);refreshArp();};}
         for(int i=0;i<8;++i){auto& b=arpOctaves[i];setup(b);b.setButtonText(juce::String(i+1));b.onClick=[this,i]{auto a=p.arpSettings();remember();a.octaves=i+1;p.setArp(a);refreshArp();};}
         for(int i=0;i<9;++i){auto& b=arpModes[i];b.mode=i;setup(b);b.setButtonText(arpModeName(i));b.onClick=[this,i]{auto a=p.arpSettings();remember();a.mode=i;p.setArp(a);refreshArp();};}
-        arpGate.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);arpGate.setTextBoxStyle(juce::Slider::TextBoxBelow,false,45,20);arpGate.setRange(5,100,1);arpGate.setTextValueSuffix("%");arpGate.setDoubleClickReturnValue(true,70);
-        arpGate.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(0xffb7a16e));arpGate.onDragStart=[this]{arpDragging=true;remember();};arpGate.onDragEnd=[this]{arpDragging=false;};
-        arpGate.onValueChange=[this]{auto a=p.arpSettings();if(!arpDragging)remember();a.gate=(int)arpGate.getValue();p.setArp(a);};
-        addChildComponent(arpGate);
+        const int low[]={5,0,1,1,0,0},high[]={100,50,200,4,100,100},def[]={70,0,100,1,100,0};
+        for(int i=0;i<6;++i)
+        {
+            auto& knob=arpDynamics[i];knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            knob.setTextBoxStyle(juce::Slider::TextBoxBelow,false,45,16);knob.setRange(low[i],high[i],1);
+            if(i!=3)knob.setTextValueSuffix("%");knob.setDoubleClickReturnValue(true,def[i]);
+            knob.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(0xffb7a16e));
+            knob.onDragStart=[this]{arpDragging=true;remember();};knob.onDragEnd=[this]{arpDragging=false;};
+            knob.onValueChange=[this,i]{auto a=p.arpSettings();if(!arpDragging)remember();a.setDynamic(i,(int)arpDynamics[i].getValue());p.setArp(a);};
+            addChildComponent(knob);
+        }
         for(int i=0;i<3;++i){auto& b=arpFlags[i];setup(b);b.onClick=[this,i]{auto a=p.arpSettings();remember();if(i==0)a.hold=!a.hold;if(i==1)a.latch=!a.latch;if(i==2)a.retrigger=!a.retrigger;p.setArp(a);refreshArp();};}
         refreshArp();
     }
@@ -980,7 +997,7 @@ private:
         for(int i=0;i<12;++i)arpRates[i].setToggleState(i==a.rate,juce::dontSendNotification);
         for(int i=0;i<8;++i)arpOctaves[i].setToggleState(i+1==a.octaves,juce::dontSendNotification);
         for(int i=0;i<9;++i){arpModes[i].setButtonText(arpModeName(i));arpModes[i].setToggleState(i==a.mode,juce::dontSendNotification);}
-        if(!arpDragging)arpGate.setValue(a.gate,juce::dontSendNotification);
+        if(!arpDragging)for(int i=0;i<6;++i)arpDynamics[i].setValue(a.dynamic(i),juce::dontSendNotification);
         arpFlags[0].setButtonText(tr("MAINTIEN","HOLD"));arpFlags[1].setButtonText(tr(u8"M\u00c9MOIRE","LATCH"));arpFlags[2].setButtonText(tr("RELANCE","RETRIGGER"));
         arpFlags[0].setToggleState(a.hold,juce::dontSendNotification);arpFlags[1].setToggleState(a.latch,juce::dontSendNotification);arpFlags[2].setToggleState(a.retrigger,juce::dontSendNotification);
     }
@@ -994,8 +1011,8 @@ private:
         engine.removeFromTop(12);for(int i=0;i<8;++i)arpOctaves[i].setBounds(engine.removeFromLeft(engine.getWidth()/(8-i)).reduced(1));
         left.removeFromTop(4);left.removeFromTop(19);
         for(int row=0;row<3;++row){auto strip=left.removeFromTop(left.getHeight()/(3-row));for(int col=0;col<3;++col)arpModes[row*3+col].setBounds(strip.removeFromLeft(strip.getWidth()/(3-col)).reduced(2));}
-        body.removeFromLeft(body.getWidth()*34/100+4);auto lower=body.removeFromBottom(body.getHeight()*36/100).reduced(5);
-        lower.removeFromTop(19);auto flagRow=lower.removeFromBottom(22);for(int i=0;i<3;++i)arpFlags[i].setBounds(flagRow.removeFromLeft(flagRow.getWidth()/(3-i)).reduced(1));arpGate.setBounds(lower.removeFromLeft(juce::jmin(100,lower.getWidth()/3)).reduced(2));
+        body.removeFromLeft(body.getWidth()*34/100+4);auto lower=body.removeFromBottom(body.getHeight()*45/100).reduced(5);
+        lower.removeFromTop(19);auto flagRow=lower.removeFromBottom(22);for(int i=0;i<3;++i)arpFlags[i].setBounds(flagRow.removeFromLeft(flagRow.getWidth()/(3-i)).reduced(1));for(int i=0;i<6;++i){auto cell=lower.removeFromLeft(lower.getWidth()/(6-i)).reduced(2,0);cell.removeFromTop(11);arpDynamics[i].setBounds(cell);}
     }
     void drawArp(juce::Graphics& g,juce::Rectangle<int> body)
     {
@@ -1008,12 +1025,15 @@ private:
         g.setColour(juce::Colour(0xffaebdc9));g.drawFittedText(tr("DIVISION","RATE"),engine.removeFromTop(12),juce::Justification::centredLeft,1);
         engine.removeFromTop(engine.getHeight()*56/100);g.drawFittedText(tr("OCTAVES","OCTAVE RANGE"),engine.removeFromTop(12),juce::Justification::centredLeft,1);
         inside.removeFromTop(4);homeTitle(g,inside.removeFromTop(19),tr("MODE ARP","ARP MODE"));
-        auto lower=body.removeFromBottom(body.getHeight()*36/100);body.removeFromBottom(4);
+        auto lower=body.removeFromBottom(body.getHeight()*45/100);body.removeFromBottom(4);
         panel(g,body);auto visual=body.reduced(5);homeTitle(g,visual.removeFromTop(19),tr("VISUALISEUR ARP","PATTERN VISUALIZER"),tr(u8"SORTIE R\u00c9ELLE","LIVE OUTPUT"));
         drawTrace(g,visual,p.outputTrace,true,true);
         panel(g,lower);auto controls=lower.reduced(5);homeTitle(g,controls.removeFromTop(19),tr("DYNAMIQUE & TEMPS","DYNAMICS & TIMING"));controls.removeFromBottom(22);
-        controls.removeFromLeft(juce::jmin(100,controls.getWidth()/3));g.setColour(juce::Colour(0xff69e4e8));g.setFont(12);
-        g.drawFittedText("GATE | "+juce::String(a.gate)+"%  |  "+juce::String(p.arpEngine.heldKeys.load())+tr(" NOTES TENUES"," HELD KEYS")+"  |  "+noteName(p.arpEngine.playedNote.load()),controls.reduced(4),juce::Justification::centred,2);
+        const char* fr[]={"GATE","SWING",u8"V\u00c9LOCIT\u00c9",u8"R\u00c9P\u00c9T.","PROBA.","ACCENT"};
+        const char* en[]={"GATE","SWING","VELOCITY","REPEAT","PROB.","ACCENT"};
+        g.setColour(juce::Colour(0xffaebdc9));g.setFont(10);
+        for(int i=0;i<6;++i){auto cell=controls.removeFromLeft(controls.getWidth()/(6-i)).reduced(2,0);g.drawFittedText(tr(fr[i],en[i]),cell.removeFromTop(11),juce::Justification::centred,1);}
+
     }
     void initMatrix()
     {
@@ -1617,7 +1637,7 @@ private:
     int inputHold=0,outputHold=0;
     std::array<juce::Slider,4> macros,globalKnobs,centralMacros;
     std::array<juce::TextButton,4> mapButtons;
-    juce::TextButton arpOn;std::array<juce::TextButton,12> arpRates;std::array<juce::TextButton,8> arpOctaves;std::array<MotionArpModeButton,9> arpModes;std::array<juce::TextButton,3> arpFlags;juce::Slider arpGate;bool arpDragging=false;
+    juce::TextButton arpOn;std::array<juce::TextButton,12> arpRates;std::array<juce::TextButton,8> arpOctaves;std::array<MotionArpModeButton,9> arpModes;std::array<juce::TextButton,3> arpFlags;std::array<juce::Slider,6> arpDynamics;bool arpDragging=false;
     juce::TextButton matrixClose;juce::ComboBox matrixSource;
     std::array<juce::ComboBox,4> matrixOwners,matrixCurves;
     std::array<juce::Slider,4> matrixLow,matrixHigh;
