@@ -19,3 +19,24 @@ inline bool motionCheckChildren(const juce::Component& parent, juce::String& rep
     }
     return true;
 }
+
+inline juce::Font motionButtonFont(const juce::TextButton& button)
+{
+    return juce::Font(juce::jlimit(10.0f,15.0f,button.getHeight()*.42f),juce::Font::bold);
+}
+inline bool motionCheckButtonText(const juce::Component& parent,juce::String& report)
+{
+    for(int i=0;i<parent.getNumChildComponents();++i)
+    {
+        const auto* c=parent.getChildComponent(i);
+        if(!c->isVisible())continue;
+        if(const auto* button=dynamic_cast<const juce::TextButton*>(c))
+        {
+            auto f=motionButtonFont(*button);
+            f.setHeight(10.0f);
+            if(button->getButtonText().containsChar(0xfffd)||f.getStringWidthFloat(button->getButtonText())>button->getWidth()-6)
+            {report+="Button text does not fit at 10 px: "+button->getButtonText()+"\n";return false;}
+        }
+    }
+    return true;
+}

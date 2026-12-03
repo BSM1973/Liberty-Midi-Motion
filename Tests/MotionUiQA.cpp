@@ -33,6 +33,25 @@ int main(int argc,char** argv)
     if(panic!=32)return 10;
     juce::MemoryBlock state;processor.getStateInformation(state);MotionProcessor restored;restored.setStateInformation(state.getData(),(int)state.getSize());
     if(restored.performance.values[1].load()!=77||restored.performance.routes[1].load()!=458)return 11;
+    // Check release and generated performance CCs, including bypass.
+    midi.clear();midi.addEvent(juce::MidiMessage::noteOff(2,60),37);
+    processor.pitch.store(10000);processor.pitchDirty.store(true);
+    processor.modulation.store(85);processor.modDirty.store(true);
+    processor.performance.setBypass(true);processor.performance.set(2,111);
+    processor.processBlock(audio,midi);
+    bool release=false,bend=false,mod=false,macro=false;
+    for(const auto event:midi)
+    {
+        auto m=event.getMessage();
+        release|=m.isNoteOff()&&m.getNoteNumber()==60&&event.samplePosition==37;
+        bend|=m.isPitchWheel()&&m.getPitchWheelValue()==10000;
+        mod|=m.isController()&&m.getControllerNumber()==1&&m.getControllerValue()==85;
+        macro|=m.isController()&&m.getControllerNumber()>=20&&m.getControllerNumber()<=23;
+    }
+    if(!release||!bend||!mod||macro)return 12;
+    midi.clear();processor.performance.setBypass(false);processor.processBlock(audio,midi);
+    int macros=0;for(const auto event:midi){auto m=event.getMessage();if(m.isController()&&m.getControllerNumber()>=20&&m.getControllerNumber()<=23)++macros;}
+    if(macros!=4)return 13;
     MotionProcessor visualProcessor;
     MotionEditor editor(visualProcessor);
     const int widths[]={900,1200,1500,1800,1280,850};

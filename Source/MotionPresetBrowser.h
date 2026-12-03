@@ -16,7 +16,7 @@ public:
     juce::String presetName(int i) const {return i>=0&&i<count()?entries[(size_t)i].name:juce::String();}
     juce::String presetId(int i) const {return i>=0&&i<count()?entries[(size_t)i].id:juce::String();}
     MotionSnapshot presetState(int i) const {return i>=0&&i<count()?entries[(size_t)i].state:MotionSnapshot{};}
-    bool qualify(juce::String& report) const {return motionCheckChildren(*this,report);}
+    bool qualify(juce::String& report) const {return motionCheckChildren(*this,report)&&motionCheckButtonText(*this,report);}
     std::function<void()> close;
     MotionPresetBrowser()
     {
@@ -91,30 +91,32 @@ public:
     {
         auto r=getLocalBounds().reduced(10);
         auto top=r.removeFromTop(34);closeButton.setBounds(top.removeFromRight(32).reduced(2));
-        filter.setBounds(top.removeFromRight(top.getWidth()/3).reduced(2));
-        search.setBounds(top.removeFromRight(top.getWidth()*2/3).reduced(2));
+        filter.setBounds(top.removeFromRight(top.getWidth()/5).reduced(2));
+        search.setBounds(top.removeFromRight(top.getWidth()*3/4).reduced(2));
         r.removeFromTop(4);
         auto bottom=r.removeFromBottom(34);save.setBounds(bottom.removeFromRight(110).reduced(2));
         name.setBounds(bottom.removeFromRight(bottom.getWidth()/2).reduced(2)); status.setBounds(bottom.reduced(2));
         auto left=r.removeFromLeft(r.getWidth()*20/100).reduced(3);
         left.removeFromTop(20);categories.setBounds(left);
-        categories.setRowHeight(juce::jlimit(15,26,left.getHeight()/15));
+        categories.setRowHeight(juce::jlimit(15,38,left.getHeight()/15));
         auto right=r.removeFromRight(r.getWidth()*33/100).reduced(3);
         auto buttons=right.removeFromBottom(32);
         favorite.setBounds(buttons.removeFromRight(75).reduced(2));loadButton.setBounds(buttons.reduced(2));
         right.removeFromTop(20);detail.setBounds(right.reduced(5));
-        r=r.reduced(3);r.removeFromTop(20);list.setBounds(r);
+        r=r.reduced(3);r.removeFromTop(20);list.setBounds(r);list.setRowHeight(juce::jlimit(22,38,getHeight()/18));
     }
     void paint(juce::Graphics& g) override
     {
         g.setColour(juce::Colour(0xff101821));g.fillRoundedRectangle(getLocalBounds().toFloat(),6);
-        g.setColour(juce::Colour(0xff34414d));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),6,1);
+        g.setColour(juce::Colour(0xff716345));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),6,1);
+        for(auto r:{categories.getBounds(),list.getBounds(),detail.getBounds()}){g.setColour(juce::Colour(0xff34414d));g.drawRoundedRectangle(r.toFloat().expanded(1),4,1);}
         g.setColour(juce::Colour(0xffb7a16e));g.setFont(13.0f);
         g.drawFittedText(tr("PRESETS","PRESET BROWSER"),getLocalBounds().reduced(12).removeFromTop(30).removeFromLeft(getWidth()/5),juce::Justification::centredLeft,1);
         auto labelArea=categories.getBounds().translated(0,-20).withHeight(20);
         g.drawFittedText(tr(u8"CAT\u00c9GORIES","CATEGORIES"),labelArea,juce::Justification::centredLeft,1);
         auto heading=list.getBounds().translated(0,-20).withHeight(20);
-        auto n=heading.removeFromLeft(heading.getWidth()*65/100);
+        auto num=heading.removeFromLeft(40);g.drawFittedText(juce::String::fromUTF8(u8"N\u00b0"),num,juce::Justification::centred,1);
+        auto n=heading.removeFromLeft(heading.getWidth()*62/100);
         g.drawFittedText(tr("NOM","NAME"),n.reduced(6,0),juce::Justification::centredLeft,1);
         g.drawFittedText(tr(u8"CAT\u00c9GORIE","CATEGORY"),heading,juce::Justification::centredLeft,1);
         auto area=detail.getBounds();
@@ -194,10 +196,14 @@ private:
         if(row<0||row>=(int)visible.size())return;
         const auto& e=entries[(size_t)visible[(size_t)row]];
         g.fillAll(juce::Colour(selectedRow?0xff14545e:row%2?0xff101821:0xff080e14));
-        g.setColour(juce::Colour(0xffeffcfd));g.setFont(13.0f);
-        g.drawFittedText((favorites.contains(e.id)?juce::String::fromUTF8(u8"\u2605 "):"  ")+e.name,8,0,w*65/100-8,h,juce::Justification::centredLeft,1);
-        g.setColour(juce::Colour(0xff81919f));
-        g.drawFittedText(categoryLabel(e.category),w*65/100,0,w*35/100-5,h,juce::Justification::centredLeft,1);
+        if(selectedRow){g.setColour(juce::Colour(0xff32c5d5));g.drawRoundedRectangle(1.0f,1.0f,w-2.0f,h-2.0f,3,1);}
+        g.setColour(juce::Colour(favorites.contains(e.id)?0xffb7a16e:0xff81919f));g.setFont(12.0f);
+        g.drawFittedText((favorites.contains(e.id)?juce::String::fromUTF8(u8"\u2605 "):"  ")+juce::String(visible[(size_t)row]+1).paddedLeft('0',2),2,0,36,h,juce::Justification::centred,1);
+        const int nameWidth=(w-40)*62/100;
+        g.setColour(juce::Colour(0xffeffcfd));g.setFont(juce::jlimit(12.0f,16.0f,h*.48f));
+        g.drawFittedText(e.name,43,0,nameWidth-4,h,juce::Justification::centredLeft,1);
+        g.setColour(juce::Colour(0xffaebdc9));g.setFont(juce::jlimit(11.0f,14.0f,h*.42f));
+        g.drawFittedText(categoryLabel(e.category),40+nameWidth,0,w-45-nameWidth,h,juce::Justification::centredLeft,1);
     }
     void selectedRowsChanged(int) override {updateDetails();}
     void listBoxItemDoubleClicked(int,const juce::MouseEvent&) override {loadSelection();}
@@ -235,7 +241,7 @@ private:
             int n=0;for(const auto& e:owner.entries)if(row==0||e.category==key)++n;
             g.fillAll(juce::Colour(selectedRow?0xff14545e:0xff080e14));
             if(selectedRow){g.setColour(juce::Colour(0xff32c5d5));g.fillRect(0,0,2,h);}
-            g.setFont(juce::jlimit(10.0f,14.0f,h*.58f));g.setColour(juce::Colour(0xffeffcfd));
+            g.setFont(juce::jlimit(10.0f,15.0f,h*.58f));g.setColour(juce::Colour(0xffeffcfd));
             g.drawFittedText(owner.categoryLabel(key),5,0,w-32,h,juce::Justification::centredLeft,1);
             g.setColour(juce::Colour(0xff81919f));
             g.drawFittedText(juce::String(n),w-27,0,22,h,juce::Justification::centredRight,1);
