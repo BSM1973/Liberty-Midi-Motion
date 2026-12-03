@@ -5,6 +5,7 @@
 #include "MotionLiveMonitor.h"
 #include "MotionGlobalEngine.h"
 #include "MotionArpEngine.h"
+#include "MotionSeqEngine.h"
 #include <vector>
 #include <array>
 #include <atomic>
@@ -12,7 +13,7 @@
 class MotionProcessor final : public juce::AudioProcessor
 {
 public:
-    MotionProcessor() : AudioProcessor(BusesProperties()) {setArpBank(motionDefaultArpBank());}
+    MotionProcessor() : AudioProcessor(BusesProperties()) {setArpBank(motionDefaultArpBank());setSeq({});}
     MidiFoundation monitor;
     MotionNoteTrace inputTrace,outputTrace;
     MotionTransport transport;
@@ -21,6 +22,14 @@ public:
     PerformanceState performance;
     MotionGlobalEngine globalEngine;
     MotionArpEngine arpEngine;
+    MotionSeqEngine seqEngine;
+    mutable std::mutex seqWriter;
+    std::atomic<unsigned> seqHead{0};std::atomic<std::uint64_t> seqEpoch{0};std::array<std::atomic<unsigned>,16> seqSteps{};
+    MotionSeqSettings audioSeq;std::uint64_t audioSeqEpoch=~std::uint64_t(0);
+    MotionSeqSettings readSeqFields()const noexcept{MotionSeqSettings v;v.read(seqHead.load());for(int i=0;i<16;++i)v.steps[i]=MotionSeqStep::decode(seqSteps[i].load());return v;}
+    MotionSeqSettings seqSettings()const{std::lock_guard<std::mutex> lock(seqWriter);return readSeqFields();}
+    void setSeq(MotionSeqSettings v){v.sanitize();std::lock_guard<std::mutex> lock(seqWriter);seqEpoch.fetch_add(1);seqHead.store(v.pack());for(int i=0;i<16;++i)seqSteps[i].store(v.steps[i].pack());seqEpoch.fetch_add(1);}
+    void updateAudioSeq()noexcept{const auto first=seqEpoch.load();if((first&1u)||first==audioSeqEpoch)return;const auto v=readSeqFields();if(seqEpoch.load()==first){audioSeq=v;audioSeqEpoch=first;}}
     static std::uint64_t packArp(MotionArpSettings a)noexcept
     {a.sanitize();return (std::uint64_t)(unsigned)a.pack()|((std::uint64_t)(unsigned)a.dynamicsPack()<<32);}
     static MotionArpSettings unpackArp(std::uint64_t v)noexcept
@@ -89,7 +98,7 @@ public:
     std::atomic<int> channel{1}, pitch{8192}, modulation{0};
     std::atomic<bool> panicRequested{false}, pitchDirty{false}, modDirty{false};
     const juce::String getName() const override { return "Liberty MIDI Motion"; }
-    void prepareToPlay(double rate, int block) override {traceSampleRate=rate>0?rate:44100.0;globalEngine.prepare(block);arpEngine.prepare();clock=MotionClock{};}
+    void prepareToPlay(double rate, int block) override {traceSampleRate=rate>0?rate:44100.0;globalEngine.prepare(block);arpEngine.prepare();seqEngine.prepare();clock=MotionClock{};}
     void releaseResources() override {}
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
@@ -136,10 +145,11 @@ public:
             }
         }
         const int bpm=transport.bpm100.load();
-        updateAudioArp();
+        updateAudioArp();updateAudioSeq();
         const int numerator=transport.numerator.load(),denominator=transport.denominator.load();
         const double barQ=4.0*(numerator>0&&numerator<=64?numerator:4)/(denominator>0&&denominator<=64?denominator:4);
-        arpEngine.process(midi,samples,traceSampleRate,bpm>0?bpm/100.0:120.0,blockQuarter,audioArp,performance.bypass.load(),syncReset,audioPattern,barQ,blockBarOrigin);
+        arpEngine.process(midi,samples,traceSampleRate,bpm>0?bpm/100.0:120.0,blockQuarter,audioArp,performance.bypass.load()||audioSeq.enabled,syncReset,audioPattern,barQ,blockBarOrigin);
+        seqEngine.process(midi,samples,traceSampleRate,bpm>0?bpm/100.0:120.0,blockQuarter,audioSeq,performance.bypass.load(),syncReset);
         globalEngine.process(midi,samples,traceSampleRate,bpm>0?bpm/100.0:120.0,blockQuarter,performance.effectiveGlobals(),performance.bypass.load(),syncDivision.load(),syncReset);
         for (const auto metadata : midi)
         {
@@ -223,7 +233,7 @@ public:
         state.setAttribute("language", french.load() ? "fr" : "en");
         state.setAttribute("channel", channel.load());
         state.setAttribute("scale",uiScale.load());
-        state.setAttribute("bypass",performance.bypass.load());MotionArpSettings arp;MotionArpBank bank;readArpConfiguration(arp,bank);state.setAttribute("arp",arp.pack());state.setAttribute("arpDynamics",arp.dynamicsPack());motionWriteArpBank(state,bank);
+        state.setAttribute("bypass",performance.bypass.load());MotionArpSettings arp;MotionArpBank bank;readArpConfiguration(arp,bank);state.setAttribute("arp",arp.pack());state.setAttribute("arpDynamics",arp.dynamicsPack());motionWriteArpBank(state,bank);motionWriteSeq(state,seqSettings());
         const auto sync=syncSettings();state.setAttribute("internal",sync.internal);state.setAttribute("bpm100",sync.bpm100);state.setAttribute("signature",sync.signature);state.setAttribute("division",sync.division);
         for(int i=0;i<4;++i)
         {
@@ -245,7 +255,7 @@ public:
                 channel.store(juce::jlimit(1, 16, state->getIntAttribute("channel", 1)));
                 const int scale=state->getIntAttribute("scale",100);
                 uiScale.store(scale==75||scale==125||scale==150?scale:100);
-                performance.setBypass(state->getBoolAttribute("bypass",false));setArpConfiguration(MotionArpSettings::decode(state->getIntAttribute("arp",MotionArpSettings{}.pack()),state->getIntAttribute("arpDynamics",MotionArpSettings{}.dynamicsPack())),motionReadArpBank(*state));
+                performance.setBypass(state->getBoolAttribute("bypass",false));setArpConfiguration(MotionArpSettings::decode(state->getIntAttribute("arp",MotionArpSettings{}.pack()),state->getIntAttribute("arpDynamics",MotionArpSettings{}.dynamicsPack())),motionReadArpBank(*state));setSeq(motionReadSeq(*state));
                 setSync({state->getBoolAttribute("internal",false),state->getIntAttribute("bpm100",12000),state->getIntAttribute("signature",44),state->getIntAttribute("division",16)});
                 performance.learnTarget.store(-1);
                 for(int i=0;i<4;++i)
@@ -617,7 +627,7 @@ public:
         tempo.onValueChange=[this]{if(!p.internalSync.load())return;if(!tempoDragging)remember();p.internalBpm.store((int)std::lround(tempo.getValue()*100));};
         addAndMakeVisible(tempo);
         tap.setButtonText("TAP");tap.onClick=[this]{if(!p.internalSync.load())return;const int bpm=tapHistory.tap(juce::Time::getMillisecondCounterHiRes());if(bpm>0){remember();p.internalBpm.store(bpm);refreshSync();}};
-        addAndMakeVisible(tap);refreshSync();initArp();
+        addAndMakeVisible(tap);refreshSync();initArp();initSeq();
         addAndMakeVisible(browserButton);
         browserButton.onClick=[this]{matrixOpen=false;browser.open();browser.setVisible(true);updateRollVisibility();browser.toFront(false);};
         headerSave.onClick=[this]{browserButton.onClick();browser.focusSaveName();};
@@ -861,6 +871,16 @@ public:
         apply(initial);undoHistory.clear();redoHistory.clear();timerCallback();return true;
     }
     bool qualifyArpEditor(int w,int h,bool fr,juce::String& report,int scaleChoice=100){arpEditOpen=true;arpEditStep=0;return qualifyArp(w,h,fr,report,scaleChoice);}
+    bool qualifySeq(int w,int h,bool fr,juce::String& report,int scaleChoice=100)
+    {active=2;tabs[2].setToggleState(true,juce::dontSendNotification);return qualifyUI(w,h,fr,false,report,scaleChoice);}
+    bool qualifySeqWorkflow(juce::String& report)
+    {
+        const auto initial=snapshot();seqOn.onClick();seqLengths[1].onClick();seqRates[1].onClick();seqDirections[2].onClick();
+        seqCells[0][3].onClick();changeSeqValue(1,3,-7);changeSeqValue(2,3,111);changeSeqValue(3,3,35);
+        const auto v=p.seqSettings();if(!v.enabled||v.length!=8||v.rate!=1||v.direction!=2||v.steps[3].on||v.steps[3].pitch!=-7||v.steps[3].velocity!=111||v.steps[3].gate!=35){report+="SEQ controls";return false;}
+        historyStep(undoHistory,redoHistory);if(p.seqSettings().steps[3].gate==35){report+="SEQ undo";return false;}historyStep(redoHistory,undoHistory);if(p.seqSettings().steps[3].gate!=35){report+="SEQ redo";return false;}
+        apply(initial);undoHistory.clear();redoHistory.clear();timerCallback();return true;
+    }
     bool qualifyArp(int w,int h,bool fr,juce::String& report,int scaleChoice=100)
     {
         active=1;tabs[1].setToggleState(true,juce::dontSendNotification);
@@ -948,7 +968,7 @@ public:
         syncGrid.setBounds(top.reduced(1,1));
         tap.setBounds(sr.removeFromRight(sr.getWidth()/4).reduced(1,1));
         tempo.setBounds(sr.reduced(1,1));
-        layoutMatrix(body);layoutArp(body);
+        layoutMatrix(body);layoutArp(body);layoutSeq(body);
         updateRollVisibility();
     }
     void paint(juce::Graphics& g) override
@@ -1020,7 +1040,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.3.7",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.4.0",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -1051,6 +1071,7 @@ public:
         if(active==0&&matrixOpen&&!browser.isVisible())drawMatrix(g,r);
         else if(active==0)drawHome(g,r);
         else if(active==1)drawArp(g,r);
+        else if(active==2)drawSeq(g,r);
         else
         {
             panel(g,r);g.setColour(juce::Colour(0xffeffcfd));g.setFont(22.0f);
@@ -1074,6 +1095,7 @@ private:
     }
     void updateRollVisibility()
     {
+        const bool seqShow=active==2&&!browser.isVisible();seqOn.setVisible(seqShow);for(auto& b:seqRates)b.setVisible(seqShow);for(auto& b:seqDirections)b.setVisible(seqShow);for(auto& b:seqLengths)b.setVisible(seqShow);for(int row=0;row<4;++row)for(int i=0;i<16;++i)seqCells[row][i].setVisible(seqShow&&i<p.seqSettings().length);
         const bool arpShow=active==1&&!browser.isVisible();
         arpOn.setVisible(arpShow);for(auto& knob:arpDynamics)knob.setVisible(arpShow);
         arpEditClose.setVisible(arpShow&&arpEditOpen);arpEditAccent.setVisible(arpShow&&arpEditOpen);arpEditMenu.setVisible(arpShow&&arpEditOpen);arpName.setVisible(arpShow&&arpEditOpen);for(auto& sl:arpStepSliders)sl.setVisible(arpShow&&arpEditOpen);
@@ -1095,11 +1117,86 @@ private:
         const char* en[]={"UP","DOWN","UP/DOWN","DOWN/UP","RANDOM","AS PLAYED","CHORD","EXCLUSIVE","INCLUSIVE"};
         return tr(fr[m],en[m]);
     }
+    void initSeq()
+    {
+        auto setup=[this](juce::TextButton& b){b.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff14545e));addChildComponent(b);};
+        setup(seqOn);seqOn.onClick=[this]{auto v=p.seqSettings();remember();v.enabled=!v.enabled;p.setSeq(v);if(v.enabled){auto a=p.arpSettings();a.enabled=false;p.setArp(a);}refreshSeq();refreshArp();};
+        const char* rates[]={"1/4","1/8","1/16","1/32"};
+        for(int i=0;i<4;++i)
+        {
+            setup(seqRates[i]);seqRates[i].setButtonText(rates[i]);seqRates[i].onClick=[this,i]{auto v=p.seqSettings();remember();v.rate=i;p.setSeq(v);refreshSeq();};
+            setup(seqDirections[i]);seqDirections[i].onClick=[this,i]{auto v=p.seqSettings();remember();v.direction=i;p.setSeq(v);refreshSeq();};
+            setup(seqLengths[i]);seqLengths[i].setButtonText(juce::String(4*(i+1)));seqLengths[i].onClick=[this,i]{auto v=p.seqSettings();remember();v.length=4*(i+1);p.setSeq(v);refreshSeq();updateRollVisibility();};
+        }
+        for(int row=0;row<4;++row)for(int i=0;i<16;++i)
+        {
+            auto& b=seqCells[row][i];setup(b);
+            b.onClick=[this,row,i]{if(row==0){auto v=p.seqSettings();remember();v.steps[i].on=!v.steps[i].on;p.setSeq(v);refreshSeq();}else showSeqValue(row,i);};
+        }
+        refreshSeq();
+    }
+    void changeSeqValue(int row,int i,int value)
+    {
+        if(i<0||i>=16||row<1||row>3)return;auto v=p.seqSettings();remember();
+        if(row==1)v.steps[i].pitch=value;else if(row==2)v.steps[i].velocity=value;else v.steps[i].gate=value;
+        p.setSeq(v);refreshSeq();repaint();
+    }
+    void showSeqValue(int row,int i)
+    {
+        const auto v=p.seqSettings();const int low=row==1?-12:row==2?1:5,high=row==1?12:row==2?127:100;
+        const int current=row==1?v.steps[i].pitch:row==2?v.steps[i].velocity:v.steps[i].gate;
+        juce::PopupMenu menu;menu.setLookAndFeel(&motionLook);
+        for(int start=low;start<=high;start+=16)
+        {
+            juce::PopupMenu group;const int stop=std::min(start+15,high);
+            for(int value=start;value<=stop;++value)group.addItem(value+1000,juce::String(value)+(row==3?"%":""),true,value==current);
+            menu.addSubMenu(juce::String(start)+" / "+juce::String(stop),group);
+        }
+        juce::Component::SafePointer<MotionEditor> safe(this);menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&seqCells[row][i]),[safe,row,i](int result){if(safe!=nullptr&&result>=988)safe->changeSeqValue(row,i,result-1000);});
+    }
+    void refreshSeq()
+    {
+        const auto v=p.seqSettings();const bool show=active==2&&!browser.isVisible();
+        seqOn.setButtonText(v.enabled?tr("ACTIF","ON"):tr("INACTIF","OFF"));seqOn.setToggleState(v.enabled,juce::dontSendNotification);
+        const char* fr[]={"AVANT",u8"ARRI\u00c8RE","PING-PONG",u8"AL\u00c9ATOIRE"};const char* en[]={"FORWARD","REVERSE","PING-PONG","RANDOM"};
+        for(int i=0;i<4;++i){seqRates[i].setToggleState(v.rate==i,juce::dontSendNotification);seqDirections[i].setButtonText(tr(fr[i],en[i]));seqDirections[i].setToggleState(v.direction==i,juce::dontSendNotification);seqLengths[i].setToggleState(v.length==4*(i+1),juce::dontSendNotification);}
+        for(int i=0;i<16;++i)
+        {
+            const auto st=v.steps[i];const bool live=v.enabled&&!p.performance.bypass.load()&&p.seqEngine.playedStep.load()==i;
+            const juce::String labels[]={st.on?"ON":"--",(st.pitch>0?"+":"")+juce::String(st.pitch),juce::String(st.velocity),juce::String(st.gate)};
+            const unsigned colours[]={0xff14545e,0xff235346,0xff164550,0xff655333};
+            for(int row=0;row<4;++row){auto& b=seqCells[row][i];b.setButtonText(labels[row]);b.setColour(juce::TextButton::buttonColourId,juce::Colour(st.on?colours[row]:0xff202c38));b.setToggleState(live||(row==0&&st.on),juce::dontSendNotification);b.setVisible(show&&i<v.length);}
+        }
+    }
+    void layoutSeq(juce::Rectangle<int> body)
+    {
+        auto right=body.removeFromRight(body.getWidth()*23/100).reduced(5);body.removeFromRight(4);auto left=body.reduced(5);
+        left.removeFromTop(19);left.removeFromLeft(64);left.removeFromTop(13);
+        for(int row=0;row<4;++row){auto lane=left.removeFromTop(left.getHeight()/(4-row));for(int i=0;i<16;++i)seqCells[row][i].setBounds(lane.removeFromLeft(lane.getWidth()/(16-i)).reduced(1,2));}
+        right.removeFromTop(19);seqOn.setBounds(right.removeFromTop(24).reduced(1));right.removeFromTop(12);
+        auto rates=right.removeFromTop(25);for(int i=0;i<4;++i)seqRates[i].setBounds(rates.removeFromLeft(rates.getWidth()/(4-i)).reduced(1));
+        right.removeFromTop(13);auto dirs=right.removeFromTop(48);for(int row=0;row<2;++row){auto strip=dirs.removeFromTop(dirs.getHeight()/(2-row));for(int col=0;col<2;++col)seqDirections[row*2+col].setBounds(strip.removeFromLeft(strip.getWidth()/(2-col)).reduced(1));}
+        right.removeFromTop(13);auto lens=right.removeFromTop(25);for(int i=0;i<4;++i)seqLengths[i].setBounds(lens.removeFromLeft(lens.getWidth()/(4-i)).reduced(1));
+    }
+    void drawSeq(juce::Graphics& g,juce::Rectangle<int> body)
+    {
+        auto right=body.removeFromRight(body.getWidth()*23/100);body.removeFromRight(4);panel(g,right);panel(g,body);
+        const auto v=p.seqSettings();auto left=body.reduced(5);homeTitle(g,left.removeFromTop(19),tr(u8"\u00c9DITEUR DE PAS","STEP EDITOR"),juce::String(v.length)+tr(" PAS"," STEPS"));
+        auto labels=left.removeFromLeft(64);labels.removeFromTop(13);auto numbers=left.removeFromTop(13);g.setFont(10);
+        for(int i=0;i<16;++i){auto n=numbers.removeFromLeft(numbers.getWidth()/(16-i));g.setColour(juce::Colour(i==p.seqEngine.playedStep.load()?0xff69e4e8:i%4==0?0xffd5b571:0xff81919f));g.drawFittedText(juce::String(i+1),n,juce::Justification::centred,1);}
+        const char* fr[]={"PAS ON","HAUTEUR",u8"V\u00c9LOCIT\u00c9","GATE %"};const char* en[]={"STEP ON","PITCH","VELOCITY","GATE %"};
+        for(int row=0;row<4;++row){auto l=labels.removeFromTop(labels.getHeight()/(4-row));g.setColour(juce::Colour(0xffaebdc9));g.drawFittedText(tr(fr[row],en[row]),l.reduced(2),juce::Justification::centredLeft,1);}
+        right=right.reduced(5);homeTitle(g,right.removeFromTop(19),tr(u8"S\u00c9QUENCEUR","SEQUENCER"));
+        right.removeFromTop(24);g.setColour(juce::Colour(0xffaebdc9));g.drawFittedText(tr("DIVISION","RATE"),right.removeFromTop(12),juce::Justification::centredLeft,1);right.removeFromTop(25);
+        g.drawFittedText(tr("DIRECTION","DIRECTION"),right.removeFromTop(13),juce::Justification::centredLeft,1);right.removeFromTop(48);
+        g.drawFittedText(tr("LONGUEUR","LENGTH"),right.removeFromTop(13),juce::Justification::centredLeft,1);right.removeFromTop(25);
+        g.setColour(juce::Colour(0xff69e4e8));g.drawFittedText(tr("NOTE RACINE : ","ROOT NOTE: ")+noteName(p.seqEngine.heldRoot.load()),right,juce::Justification::centred,2);
+    }
     void initArp()
     {
         const char* rates[]={"1/1","1/2","1/4","1/8","1/16","1/32","1/4T","1/8T","1/16T","1/32T","1/8D","1/16D"};
         auto setup=[this](juce::TextButton& b){b.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff14545e));addChildComponent(b);};
-        setup(arpOn);arpOn.onClick=[this]{auto a=p.arpSettings();remember();a.enabled=!a.enabled;p.setArp(a);refreshArp();};
+        setup(arpOn);arpOn.onClick=[this]{auto a=p.arpSettings();remember();a.enabled=!a.enabled;p.setArp(a);if(a.enabled){auto v=p.seqSettings();v.enabled=false;p.setSeq(v);}refreshSeq();refreshArp();};
         for(int i=0;i<12;++i){auto& b=arpRates[i];setup(b);b.setButtonText(rates[i]);b.onClick=[this,i]{auto a=p.arpSettings();remember();a.rate=i;p.setArp(a);refreshArp();};}
         for(int i=0;i<8;++i){auto& b=arpOctaves[i];setup(b);b.setButtonText(juce::String(i+1));b.onClick=[this,i]{auto a=p.arpSettings();remember();a.octaves=i+1;p.setArp(a);refreshArp();};}
         for(int i=0;i<9;++i){auto& b=arpModes[i];b.mode=i;setup(b);b.setButtonText(arpModeName(i));b.onClick=[this,i]{auto a=p.arpSettings();remember();a.mode=i;p.setArp(a);refreshArp();};}
@@ -1646,7 +1743,7 @@ private:
     }
     void refreshLanguage()
     {
-        displayedFrench = p.french.load();refreshMaps();refreshArp();
+        displayedFrench = p.french.load();refreshMaps();refreshArp();refreshSeq();
         for(auto& c:matrixCurves)for(int i=0;i<3;++i)c.changeItemText(i+1,curveName(i));
         syncSource.changeItemText(1,tr(u8"H\u00f4te","Host"));syncSource.changeItemText(2,tr("Interne","Internal"));
         syncSource.setTooltip(tr("Source du tempo","Tempo source"));syncSignature.setTooltip(tr("Signature interne","Internal time signature"));syncGrid.setTooltip(tr("Division du Gate et du Swing","Gate and swing division"));
@@ -1684,8 +1781,8 @@ private:
     }
     using Values=PerformanceState::Values;
     using Snapshot=MotionSnapshot;
-    Snapshot snapshot() const {Snapshot v;v.values=p.performance.snapshot();v.globals=p.performance.globals();for(int i=0;i<4;++i){v.routes[i]=p.performance.routes[i].load();v.globalRoutes[i]=p.performance.globalRoutes[i].load();}v.channel=p.channel.load();v.bypass=p.performance.bypass.load();v.sync=p.syncSettings();v.maps=p.performance.mappingSnapshot();v.matrix=p.performance.matrixSnapshot();p.readArpConfiguration(v.arp,v.arpBank);return v;}
-    void apply(Snapshot v){v.sanitize();p.setArpConfiguration(v.arp,v.arpBank);refreshArp();p.setSync(v.sync);refreshSync();p.performance.learnTarget.store(-1);learn.setToggleState(false,juce::dontSendNotification);if(p.channel.exchange(v.channel)!=v.channel){p.keys.reset();p.panicRequested.store(true);p.performance.dirty.fetch_or(15u);}p.performance.setBypass(v.bypass);for(int i=0;i<4;++i)p.performance.routes[i].store(v.routes[i]);p.performance.apply(v.values);for(int i=0;i<4;++i){p.performance.setGlobal(i,v.globals[i]);p.performance.globalRoutes[i].store(v.globalRoutes[i]);}p.performance.applyMaps(v.maps);p.performance.applyMatrix(v.matrix);refreshMaps();}
+    Snapshot snapshot() const {Snapshot v;v.values=p.performance.snapshot();v.globals=p.performance.globals();for(int i=0;i<4;++i){v.routes[i]=p.performance.routes[i].load();v.globalRoutes[i]=p.performance.globalRoutes[i].load();}v.channel=p.channel.load();v.bypass=p.performance.bypass.load();v.sync=p.syncSettings();v.maps=p.performance.mappingSnapshot();v.matrix=p.performance.matrixSnapshot();p.readArpConfiguration(v.arp,v.arpBank);v.seq=p.seqSettings();return v;}
+    void apply(Snapshot v){v.sanitize();p.setArpConfiguration(v.arp,v.arpBank);p.setSeq(v.seq);refreshSeq();refreshArp();p.setSync(v.sync);refreshSync();p.performance.learnTarget.store(-1);learn.setToggleState(false,juce::dontSendNotification);if(p.channel.exchange(v.channel)!=v.channel){p.keys.reset();p.panicRequested.store(true);p.performance.dirty.fetch_or(15u);}p.performance.setBypass(v.bypass);for(int i=0;i<4;++i)p.performance.routes[i].store(v.routes[i]);p.performance.apply(v.values);for(int i=0;i<4;++i){p.performance.setGlobal(i,v.globals[i]);p.performance.globalRoutes[i].store(v.globalRoutes[i]);}p.performance.applyMaps(v.maps);p.performance.applyMatrix(v.matrix);refreshMaps();}
     juce::PopupMenu macroMenu(int i)
     {
         juce::PopupMenu menu;
@@ -1795,7 +1892,7 @@ private:
     void timerCallback() override
     {
         if (displayedFrench != p.french.load()) refreshLanguage();
-        refreshSync();refreshArp();if(matrixOpen)refreshMatrix();
+        refreshSync();refreshArp();refreshSeq();if(matrixOpen)refreshMatrix();
         if(scale.getSelectedId()!=p.uiScale.load())
         {scale.setSelectedId(p.uiScale.load(),juce::dontSendNotification);applyScale();}
         bypass.setToggleState(p.performance.bypass.load(),juce::dontSendNotification);
@@ -1872,6 +1969,7 @@ private:
     int inputHold=0,outputHold=0;
     std::array<juce::Slider,4> macros,globalKnobs,centralMacros;
     std::array<juce::TextButton,4> mapButtons;
+    juce::TextButton seqOn;std::array<juce::TextButton,4> seqRates,seqDirections,seqLengths;std::array<std::array<juce::TextButton,16>,4> seqCells;
     juce::TextButton arpOn;std::array<juce::TextButton,12> arpRates;std::array<juce::TextButton,8> arpOctaves;std::array<MotionArpModeButton,9> arpModes;std::array<juce::TextButton,3> arpFlags;std::array<juce::Slider,6> arpDynamics;std::array<juce::TextButton,16> arpSlots;std::array<juce::TextButton,4> arpLengths;std::array<MotionArpStepButton,32> arpSteps;juce::TextButton arpEditClose,arpEditAccent,arpEditMenu;juce::TextEditor arpName;std::array<juce::Slider,3> arpStepSliders;bool arpEditOpen=false,arpStepDragging=false;int arpEditStep=0,arpNameSlot=-1;bool arpDragging=false;
     juce::TextButton matrixClose;juce::ComboBox matrixSource;
     std::array<juce::ComboBox,4> matrixOwners,matrixCurves;

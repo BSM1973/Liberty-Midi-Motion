@@ -553,6 +553,35 @@ int main(int argc,char** argv)
         combinedTiming+=juce::String(buffer)+","+juce::String(blocks)+","+juce::String(sum/blocks,3)+","+juce::String(peak,3)+","+juce::String(on)+","+juce::String(off)+"\n";
     }
     if(!dir.getChildFile("arp-combined-timing.csv").replaceWithText(combinedTiming))return 133;
+    std::cerr<<"[NativeGeometry] step sequencer foundation"<<std::endl;
+    {
+        for(int direction=0;direction<4;++direction)
+        {
+            auto unit=std::make_unique<MotionSeqEngine>();unit->prepare();MotionSeqSettings v;v.enabled=true;v.length=4;v.direction=direction;
+            for(int i=0;i<4;++i)v.steps[i]={true,i*2,80+i,50};
+            const int expected[3][8]={{0,1,2,3,0,1,2,3},{3,2,1,0,3,2,1,0},{0,1,2,3,2,1,0,1}};
+            juce::MidiBuffer ev;
+            for(int step=0;step<8;++step)
+            {
+                ev.clear();if(step==0)ev.addEvent(juce::MidiMessage::noteOn(2,60,(juce::uint8)100),0);
+                unit->process(ev,6000,48000,120,step*.25,v,false,false);
+                int on=0,off=0;for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOn()){++on;const int index=(m.getNoteNumber()-60)/2;if(index<0||index>=4||(direction<3&&index!=expected[direction][step])||m.getVelocity()!=80+index||event.samplePosition!=0||m.getChannel()!=2)return 165;}if(m.isNoteOff()){++off;if(event.samplePosition!=3000)return 166;}}
+                if(on!=1||off!=1)return 167;
+            }
+        }
+        for(int rate=0;rate<4;++rate)for(int len:{4,8,12,16})
+        {
+            auto unit=std::make_unique<MotionSeqEngine>();unit->prepare();MotionSeqSettings v;v.enabled=true;v.rate=rate;v.length=len;
+            for(int i=0;i<len;++i){v.steps[i].on=i%2==0;v.steps[i].pitch=i%12;v.steps[i].gate=50;}
+            const int span=24000/(1<<rate);const double dq=1.0/(1<<rate);juce::MidiBuffer ev;
+            for(int i=0;i<len;++i){ev.clear();if(i==0)ev.addEvent(juce::MidiMessage::noteOn(1,48,(juce::uint8)100),0);unit->process(ev,span,48000,120,i*dq,v,false,false);int ons=0,offs=0;for(auto event:ev){auto m=event.getMessage();if(m.isNoteOn()){++ons;if(m.getNoteNumber()!=48+i%12||event.samplePosition!=0)return 168;}if(m.isNoteOff())++offs;}if(ons!=(i%2==0?1:0)||offs!=ons)return 169;}
+            ev.clear();ev.addEvent(juce::MidiMessage::allNotesOff(1),0);unit->process(ev,span,48000,120,len*dq,v,false,false);if(unit->heldRoot.load()!=-1)return 170;
+        }
+        auto proc=std::make_unique<MotionProcessor>();MotionSeqSettings v;v.enabled=true;v.length=12;v.steps[9]={false,-8,119,42};proc->setSeq(v);juce::MemoryBlock state;proc->getStateInformation(state);auto restored=std::make_unique<MotionProcessor>();restored->setStateInformation(state.getData(),(int)state.getSize());if(restored->seqSettings()!=v)return 171;
+        // Real processor sequencing and mutual exclusion of ARP when both flags are restored.
+        proc->prepareToPlay(48000,6000);proc->setSync({true,12000,44,16});proc->setArp({true,4,1,0,50});v.steps[0]={true,7,93,50};proc->setSeq(v);juce::MidiBuffer ev;juce::AudioBuffer<float> audio(1,6000);ev.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);proc->processBlock(audio,ev);
+        int ons=0;for(auto event:ev)if(event.getMessage().isNoteOn()){++ons;if(event.getMessage().getNoteNumber()!=67||event.getMessage().getVelocity()!=93)return 172;}if(ons!=1)return 173;
+    }
     std::cerr<<"[NativeGeometry] editor and presets"<<std::endl;
     auto visualProcessorStorage=std::make_unique<MotionProcessor>();auto& visualProcessor=*visualProcessorStorage;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
@@ -564,6 +593,7 @@ int main(int argc,char** argv)
         if(!headerEditor.qualifyArpDynamics(workflowReport)){std::cerr<<workflowReport.toStdString();return 115;}
         if(!headerEditor.qualifyArpPatternWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 121;}
         if(!headerEditor.qualifyAdvancedPattern(workflowReport)){std::cerr<<workflowReport.toStdString();return 134;}
+        if(!headerEditor.qualifySeqWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 174;}
         if(!headerEditor.qualifyWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 14;}
     }
     {
@@ -664,6 +694,16 @@ int main(int argc,char** argv)
         auto file=dir.getChildFile(juce::String(labels[i])+"-"+(fr?"fr":"en")+"-arp-editor.png");
         {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 137;stream.flush();}
         if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 138;
+    }
+    {MotionSeqSettings v;v.enabled=true;for(int i=0;i<16;++i){v.steps[i].on=i%3!=1;v.steps[i].pitch=(i%5)*3;v.steps[i].velocity=60+i*4;v.steps[i].gate=40+i*3;}captureProcessor.setSeq(v);}
+    for(int i=0;i<16;++i){juce::MidiBuffer events;if(i==0)events.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);captureProcessor.processBlock(captureAudio,events);}
+    for(int i=0;i<6;++i)for(bool fr:{true,false})
+    {
+        juce::String report;if(!editor.qualifySeq(widths[i],heights[i],fr,report,scales[i])){std::cerr<<report.toStdString();return 175;}
+        auto image=editor.createComponentSnapshot(editor.getLocalBounds());if(!motionHasVisibleContent(image))return 176;
+        auto file=dir.getChildFile(juce::String(labels[i])+"-"+(fr?"fr":"en")+"-seq.png");
+        {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 177;stream.flush();}
+        if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 178;
     }
     std::cout<<"Native child geometry checks and PNG captures: "<<total<<"; plus 12 matrix and 4 context-menu item-render images\n";
     return total==24?0:6;

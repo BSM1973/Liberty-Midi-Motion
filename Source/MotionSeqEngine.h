@@ -1,0 +1,96 @@
+#pragma once
+#include "MotionSeqSettings.h"
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <atomic>
+#include <cmath>
+#include <limits>
+#include <cstdint>
+// Monophonic, note-triggered, host-grid sequencer. Disabled path preserves MIDI.
+class MotionSeqEngine
+{
+    struct Key{int count=0;std::uint64_t order=0;};
+    std::array<Key,2048> held{};
+    int keys=0,root=-1,rootChannel=1,playingNote=-1,playingChannel=1;
+    std::uint64_t order=0;
+    std::int64_t cursor=0,offAt=0;
+    std::uint32_t random=0x491ca8b5u;
+    bool enabledBefore=false,prepared=false,pending=false;
+    double previousBpm=0;
+    juce::MidiBuffer scratch;
+    void release(int pos){if(playingNote>=0)scratch.addEvent(juce::MidiMessage::noteOff(playingChannel,playingNote),pos);playingNote=-1;}
+    void findRoot()noexcept
+    {
+        root=-1;std::uint64_t best=0;
+        for(int i=0;i<2048;++i)if(held[i].count>0&&held[i].order>=best){best=held[i].order;root=i%128;rootChannel=i/128+1;}
+    }
+    void clear(int channel=0)noexcept
+    {
+        for(int i=0;i<2048;++i)if(channel==0||i/128+1==channel){if(held[i].count>0)--keys;held[i]=Key{};}
+        findRoot();
+    }
+public:
+    std::atomic<int> playedStep{-1},heldRoot{-1};
+    void prepare(){scratch.ensureSize(65536);pending=prepared&&enabledBefore;prepared=true;previousBpm=0;}
+    void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,const MotionSeqSettings& a,bool bypass,bool reset)
+    {
+        if(samples<=0)return;const bool enabled=a.enabled&&!bypass;
+        if(!enabled&&!enabledBefore&&!pending){cursor+=samples;return;}
+        scratch.clear();
+        if(enabled!=enabledBefore||reset||pending)
+        {
+            release(0);clear();playedStep.store(-1);
+            for(int ch=1;ch<=16;++ch){scratch.addEvent(juce::MidiMessage::allNotesOff(ch),0);scratch.addEvent(juce::MidiMessage::allSoundOff(ch),0);}
+        }
+        enabledBefore=enabled;pending=false;
+        if(!enabled){for(auto e:midi)scratch.addEvent(e.getMessage(),e.samplePosition);midi.swapWith(scratch);heldRoot.store(-1);cursor+=samples;return;}
+        bpm=std::clamp(bpm,20.0,400.0);sampleRate=std::max(1.0,sampleRate);
+        if(playingNote>=0&&previousBpm>0&&offAt>cursor&&bpm!=previousBpm)
+            offAt=cursor+std::max<std::int64_t>(1,(std::int64_t)std::llround((offAt-cursor)*previousBpm/bpm));
+        previousBpm=bpm;const double dq=1.0/(1<<a.rate),perSample=bpm/(60.0*sampleRate);
+        if(!std::isfinite(quarter))quarter=cursor*perSample;
+        auto grid=(std::int64_t)std::ceil(quarter/dq-1e-9);
+        auto nextPosition=[&](){return (int)std::clamp(std::ceil((grid*dq-quarter)/perSample-1e-7),0.0,(double)std::numeric_limits<int>::max());};
+        int next=nextPosition(),pos=0;auto it=midi.begin(),end=midi.end();
+        while(pos<samples)
+        {
+            const auto time=cursor+pos;if(playingNote>=0&&offAt<=time)release(pos);
+            while(it!=end&&(*it).samplePosition<=pos)
+            {
+                const auto m=(*it).getMessage();++it;const int ch=m.getChannel();
+                if(m.isAllNotesOff()||m.isAllSoundOff()){if(playingChannel==ch)release(pos);clear(ch);scratch.addEvent(m,pos);}
+                else if(m.isNoteOn())
+                {
+                    auto& k=held[(ch-1)*128+m.getNoteNumber()];if(k.count==0)++keys;k.count=std::min(65535,k.count+1);k.order=++order;root=m.getNoteNumber();rootChannel=ch;
+                }
+                else if(m.isNoteOff())
+                {
+                    auto& k=held[(ch-1)*128+m.getNoteNumber()];if(k.count>0&&--k.count==0){--keys;if(root==m.getNoteNumber()&&rootChannel==ch)findRoot();}
+                }
+                else scratch.addEvent(m,pos);
+            }
+            if(!keys){release(pos);playedStep.store(-1);}
+            if(pos>=next)
+            {
+                if(keys&&root>=0)
+                {
+                    release(pos);const int len=a.length;int index=(int)((grid%len+len)%len);
+                    if(a.direction==1)index=len-1-index;
+                    else if(a.direction==2){const int cycle=2*len-2,phase=(int)((grid%cycle+cycle)%cycle);index=phase<len?phase:cycle-phase;}
+                    else if(a.direction==3){random^=random<<13;random^=random>>17;random^=random<<5;index=(int)(random%(unsigned)len);}
+                    playedStep.store(index,std::memory_order_relaxed);const auto st=a.steps[index];
+                    if(st.on)
+                    {
+                        playingNote=std::clamp(root+st.pitch,0,127);playingChannel=rootChannel;
+                        scratch.addEvent(juce::MidiMessage::noteOn(playingChannel,playingNote,(juce::uint8)st.velocity),pos);
+                        offAt=time+std::max<std::int64_t>(1,(std::int64_t)std::llround(dq/perSample*st.gate/100.0));
+                    }
+                }
+                ++grid;next=nextPosition();
+            }
+            int upcoming=samples;if(it!=end)upcoming=std::min(upcoming,(*it).samplePosition);upcoming=std::min(upcoming,next);
+            if(playingNote>=0)upcoming=std::min(upcoming,(int)std::clamp<std::int64_t>(offAt-cursor,0,samples));
+            pos=std::max(pos+1,upcoming);
+        }
+        heldRoot.store(root,std::memory_order_relaxed);midi.swapWith(scratch);cursor+=samples;
+    }
+};
