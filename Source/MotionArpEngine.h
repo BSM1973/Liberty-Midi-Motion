@@ -87,11 +87,12 @@ class MotionArpEngine
             return;
         }
         repeatCount=0;repeatGrid=grid;
+        visualLength.store(pattern.length,std::memory_order_relaxed);
         const int patternStep=(int)((grid%pattern.length+pattern.length)%pattern.length);
         playedStep.store(patternStep);
         repeatGate=pattern.gate(patternStep);
         const int chance=(a.probability*pattern.probability(patternStep)+50)/100;
-        const unsigned visualBase=(1u<<29)|((unsigned)chance<<14)|((unsigned)repeatGate<<21)|(pattern.accent(patternStep)?1u<<28:0u);
+        const unsigned visualBase=(1u<<29)|((unsigned)chance<<14)|((unsigned)((a.gate*repeatGate+50)/100)<<21)|(pattern.accent(patternStep)?1u<<28:0u);
         visualSteps[patternStep].store(visualBase,std::memory_order_release);
         probRandom^=probRandom<<13;probRandom^=probRandom>>17;probRandom^=probRandom<<5;
         if(chance==0||(chance<100&&probRandom%100u>=(unsigned)chance))
@@ -136,6 +137,7 @@ class MotionArpEngine
 public:
     std::atomic<int> playedNote{-1},playedStep{-1},heldKeys{0},playingPattern{-1};
     std::array<std::atomic<unsigned>,32> visualSteps{};
+    std::atomic<int> visualLength{16};
     MotionArpEngine()noexcept{clearVisual();}
     void prepare(){scratch.ensureSize(65536);resetPending=prepared&&wasEnabled;prepared=true;previousBpm=0;}
     void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,MotionArpSettings a,bool bypass,bool discontinuity,MotionArpPattern pattern={},double barQuarter=0,double barOrigin=0)

@@ -326,7 +326,8 @@ public:
     }
     void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float start,float end,juce::Slider& slider) override
     {
-        const float r=juce::jmax(2.0f,(float)juce::jmin(w,h)*.43f);
+        const bool arpDial=slider.getName().startsWith("ARP-DYNAMICS-");
+        const float r=juce::jmax(2.0f,(float)juce::jmin(w,h)*(arpDial?.45f:.43f));
         const float cx=x+w*.5f,cy=y+h*.5f;
         juce::Rectangle<float> face(cx-r,cy-r,2*r,2*r);
         g.setColour(juce::Colour(0xff080e14));g.fillEllipse(face.expanded(2));
@@ -340,6 +341,7 @@ public:
         g.setColour(juce::Colour(0xff080e14));g.drawEllipse(inner,1.1f);
         g.setColour(juce::Colour(0xff34414d));g.drawEllipse(face.reduced(4),1);
         const auto accent=slider.findColour(juce::Slider::rotarySliderFillColourId);
+        if(arpDial){juce::Path track;track.addCentredArc(cx,cy,r,r,0,start,end,true);g.setColour(juce::Colour(0xff34414d));g.strokePath(track,juce::PathStrokeType(1.5f));g.setColour(juce::Colour(0xffaebdc9).withAlpha(.25f));g.drawEllipse(inner.reduced(1),.6f);}
         juce::Path arc;arc.addCentredArc(cx,cy,r,r,0,start,start+(end-start)*pos,true);
         g.setColour(accent);g.setColour(accent.withAlpha(.18f));g.strokePath(arc,juce::PathStrokeType(5));g.setColour(accent);g.strokePath(arc,juce::PathStrokeType(2));
         const float angle=start+(end-start)*pos;
@@ -402,6 +404,7 @@ public:
         if(over||down)colour=colour.brighter(down?.12f:.06f);
         g.setColour(colour);g.fillRoundedRectangle(area.toFloat(),4);
         g.setColour(juce::Colour(getToggleState()?0xff32c5d5:0xff34414d));g.drawRoundedRectangle(area.toFloat(),4,1);
+        if(getHeight()>=44){g.setColour(juce::Colour(0xff81919f));g.setFont(9);g.drawFittedText(juce::String(mode+1).paddedLeft('0',2),area.getX()+3,area.getY()+2,17,10,juce::Justification::centredLeft,1);g.setColour(juce::Colour(getToggleState()?0xff69e4e8:0xff34414d));g.fillEllipse((float)area.getRight()-9,(float)area.getY()+4,5,5);area.removeFromTop(8);}
         auto label=area.removeFromBottom(getHeight()>=44?15:12).reduced(1,0);g.setColour(juce::Colour(0xffeffcfd));g.setFont(10);
         g.drawFittedText(getButtonText(),label,juce::Justification::centred,1);
         area=area.reduced(8,2);if(area.isEmpty())return;
@@ -1017,7 +1020,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.3.6",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.3.7",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -1103,7 +1106,7 @@ private:
         const int low[]={5,0,1,1,0,0},high[]={100,50,200,4,100,100},def[]={70,0,100,1,100,0};
         for(int i=0;i<6;++i)
         {
-            auto& knob=arpDynamics[i];knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            auto& knob=arpDynamics[i];knob.setName("ARP-DYNAMICS-"+juce::String(i));knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
             knob.setTextBoxStyle(juce::Slider::TextBoxBelow,false,45,16);knob.setRange(low[i],high[i],1);
             if(i!=3)knob.setTextValueSuffix("%");knob.setDoubleClickReturnValue(true,def[i]);
             const unsigned colours[]={0xffd5b571,0xff48d2a4,0xff32c5d5,0xffdf975b,0xffad86e5,0xffdf789f};knob.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(colours[i]));
@@ -1183,7 +1186,7 @@ private:
             arpEditAccent.setButtonText("ACC");arpEditAccent.setToggleState(pattern.accent(arpEditStep),juce::dontSendNotification);
             if(!arpStepDragging){arpStepSliders[0].setValue(pattern.probability(arpEditStep),juce::dontSendNotification);arpStepSliders[1].setValue(pattern.velocity(arpEditStep),juce::dontSendNotification);arpStepSliders[2].setValue(pattern.gate(arpEditStep),juce::dontSendNotification);}
         }
-        for(int i=0;i<16;++i){arpSlots[i].setToggleState(i==a.pattern,juce::dontSendNotification);arpSlots[i].setTooltip(juce::String::fromUTF8(p.arpPattern(i).name.data()));}
+        for(int i=0;i<16;++i){arpSlots[i].setToggleState(i==a.pattern,juce::dontSendNotification);const auto item=p.arpPattern(i);const auto name=juce::String::fromUTF8(item.name.data());arpSlots[i].setTooltip("P"+juce::String(i+1).paddedLeft('0',2)+(name.isNotEmpty()?" - "+name:juce::String())+" | "+juce::String(item.length)+tr(" pas"," steps"));}
         for(int i=0;i<4;++i)arpLengths[i].setToggleState(pattern.length==8*(i+1),juce::dontSendNotification);
         for(int i=0;i<32;++i){auto& b=arpSteps[i];const bool live=a.enabled&&!p.performance.bypass.load()&&p.arpEngine.playingPattern.load()==a.pattern&&p.arpEngine.playedStep.load()==i;
             b.setColour(juce::TextButton::buttonColourId,juce::Colour(pattern.probability(i)==0?0xff13191e:pattern.accent(i)?0xff625030:0xff1d4651));
@@ -1212,17 +1215,19 @@ private:
         juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(area);
         g.setColour(juce::Colour(0xff080e14));g.fillRoundedRectangle(area.toFloat(),3);
         const auto slot=p.arpEngine.playingPattern.load();if(slot<0||slot>=16)return;
-        const auto pattern=p.arpPattern(slot,false);const int n=pattern.length;
+        const int n=juce::jlimit(8,32,p.arpEngine.visualLength.load(std::memory_order_relaxed));
         std::array<unsigned,32> data{};int low=127,high=0;
         for(int i=0;i<n;++i){data[i]=p.arpEngine.visualSteps[i].load(std::memory_order_acquire);if(data[i]&(1u<<30)){const int note=(int)(data[i]&127u);low=std::min(low,note);high=std::max(high,note);}}
         if(low>high){low=48;high=72;}else if(high-low<12){low=std::max(0,low-6);high=std::min(127,high+6);}
         auto velocity=area.removeFromBottom(juce::jlimit(7,30,area.getHeight()/4));auto grid=area.reduced(2,2);
         if(grid.getHeight()<2)return;
         const float cell=grid.getWidth()/(float)n;juce::Path contour;bool started=false;
+        for(int pitch=low;pitch<=high;++pitch)if(pitch%12==0){const int y=grid.getBottom()-2-(grid.getHeight()-4)*(pitch-low)/std::max(1,high-low);g.setColour(juce::Colour(0xff655333).withAlpha(.52f));g.drawHorizontalLine(y,(float)grid.getX(),(float)grid.getRight());}
+        g.setColour(juce::Colour(0xff34414d));g.drawHorizontalLine(velocity.getY(),(float)velocity.getX(),(float)velocity.getRight());
         for(int i=0;i<n;++i)
         {
             const float x=grid.getX()+cell*i;const auto d=data[i];const bool visited=(d&(1u<<29))!=0,played=(d&(1u<<30))!=0,accented=(d&(1u<<28))!=0;
-            g.setColour(juce::Colour(0xff34414d));g.drawVerticalLine((int)x,(float)grid.getY(),(float)velocity.getBottom());
+            g.setColour(juce::Colour(i%4==0?0xff655333:0xff34414d));g.drawVerticalLine((int)x,(float)grid.getY(),(float)velocity.getBottom());
             if(i==p.arpEngine.playedStep.load()){g.setColour(juce::Colour(0xff32c5d5).withAlpha(.13f));g.fillRect(juce::Rectangle<float>(x,(float)grid.getY(),cell,(float)(velocity.getBottom()-grid.getY())));}
             if(!visited||!played){started=false;if(visited){g.setColour(juce::Colour(0xff62727d));g.drawHorizontalLine(grid.getCentreY(),x+2,x+cell-2);}continue;}
             const int note=d&127u,vel=(d>>7)&127u,chance=(d>>14)&127u,gate=(d>>21)&127u;
@@ -1234,6 +1239,7 @@ private:
             const float vh=std::max(1.0f,velocity.getHeight()*vel/127.0f);g.setColour(c);g.fillRect(juce::Rectangle<float>(x+1,velocity.getBottom()-vh,std::max(1.0f,cell-3),vh));
         }
         g.setColour(juce::Colour(0xff32c5d5).withAlpha(.65f));g.strokePath(contour,juce::PathStrokeType(1));
+        const int current=p.arpEngine.playedStep.load();if(current>=0&&current<n){const int x=(int)(grid.getX()+cell*current);g.setColour(juce::Colour(0xff69e4e8));g.drawVerticalLine(x,(float)grid.getY(),(float)velocity.getBottom());}
     }
     void drawArp(juce::Graphics& g,juce::Rectangle<int> body)
     {

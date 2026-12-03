@@ -2,6 +2,7 @@
 #include <iostream>
 #include <memory>
 #include <thread>
+#include <bitset>
 int main(int argc,char** argv)
 {
     std::cerr<<"[NativeGeometry] start / GUI initialization"<<std::endl;
@@ -489,6 +490,51 @@ int main(int argc,char** argv)
         ev.clear();unit->process(ev,6000,48000,120,4,a,false,false,silent,4);
         if(unit->playingPattern.load()!=1)return 130;for(auto event:ev)if(event.getMessage().isNoteOn())return 131;
     }
+    std::cerr<<"[NativeGeometry] all 512 factory step playback"<<std::endl;
+    for(int slot=0;slot<16;++slot)
+    {
+        auto unit=std::make_unique<MotionArpEngine>();unit->prepare();
+        MotionArpSettings a{true,4,1,0,50};a.pattern=slot;auto pattern=MotionArpPattern::factory(slot);pattern.length=32;
+        juce::MidiBuffer ev;
+        for(int step=0;step<32;++step)
+        {
+            ev.clear();if(step==0)ev.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);
+            unit->process(ev,6000,48000,120,step*.25,a,false,false,pattern);
+            int ons=0,offs=0;
+            for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOn()){++ons;if(m.getNoteNumber()!=60||event.samplePosition!=0)return 155;}if(m.isNoteOff()){++offs;if(event.samplePosition!=3000)return 156;}}
+            const bool played=pattern.probability(step)>0;const auto visual=unit->visualSteps[step].load();
+            if(ons!=(played?1:0)||offs!=ons||!(visual&(1u<<29))||((visual&(1u<<30))!=0)!=played||((visual>>21)&127u)!=50||((visual&(1u<<28))!=0)!=pattern.accent(step)||unit->visualLength.load()!=32)return 157;
+        }
+    }
+    std::cerr<<"[NativeGeometry] ARP combined endurance 60 simulated seconds"<<std::endl;
+    juce::String enduranceReport="buffer_samples,simulated_seconds,blocks,mean_us,max_us,over_budget,note_on,note_off,remaining_voices\n";
+    for(int buffer:{32,64})
+    {
+        auto proc=std::make_unique<MotionProcessor>();proc->prepareToPlay(48000,buffer);proc->setSync({true,12000,44,16});
+        MotionArpSettings a{true,4,1,6,50};a.repeat=2;proc->setArp(a);
+        juce::AudioBuffer<float> audio(1,buffer);juce::MidiBuffer ev;ev.ensureSize(65536);
+        constexpr int duration=60*48000,expected=480*2*512;
+        int on=0,off=0,late=0,blocks=0;double sum=0,peak=0;std::bitset<2048> active;
+        for(int t=0;t<duration;t+=buffer)
+        {
+            ev.clear();if(t==0)for(int ch=1;ch<=16;++ch)for(int note=36;note<68;++note)ev.addEvent(juce::MidiMessage::noteOn(ch,note,(juce::uint8)100),0);
+            const auto begin=juce::Time::getMillisecondCounterHiRes();proc->processBlock(audio,ev);
+            const double us=(juce::Time::getMillisecondCounterHiRes()-begin)*1000.0;sum+=us;peak=std::max(peak,us);if(us>buffer*1000000.0/48000)++late;++blocks;
+            for(auto event:ev)
+            {
+                const auto m=event.getMessage();if(event.samplePosition<0||event.samplePosition>=buffer)return 158;
+                if(!m.isNoteOnOrOff())continue;const int key=(m.getChannel()-1)*128+m.getNoteNumber();
+                if(m.isNoteOn()){if(active.test(key))return 159;active.set(key);++on;}
+                else {if(!active.test(key))return 160;active.reset(key);++off;}
+            }
+        }
+        if(on!=expected||off!=expected||active.any()||proc->globalEngine.allocatedVoices()!=0)return 161;
+        ev.clear();for(int ch=1;ch<=16;++ch)ev.addEvent(juce::MidiMessage::allNotesOff(ch),0);proc->processBlock(audio,ev);
+        if(proc->arpEngine.heldKeys.load()!=0||proc->globalEngine.allocatedVoices()!=0)return 162;
+        for(auto event:ev)if(event.getMessage().isNoteOn())return 163;
+        enduranceReport+=juce::String(buffer)+",60,"+juce::String(blocks)+","+juce::String(sum/blocks,3)+","+juce::String(peak,3)+","+juce::String(late)+","+juce::String(on)+","+juce::String(off)+","+juce::String(proc->globalEngine.allocatedVoices())+"\n";
+    }
+    if(!dir.getChildFile("arp-endurance.csv").replaceWithText(enduranceReport))return 164;
     juce::String combinedTiming="buffer_samples,blocks,mean_us,max_us,note_on,note_off\n";
     for(int buffer:{32,64,128,256,512,1024,2048})
     {
