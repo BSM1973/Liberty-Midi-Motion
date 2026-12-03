@@ -14,7 +14,7 @@ class MotionArpEngine
     std::array<Key,2048> held{};
     std::array<Candidate,16384> choices{};
     std::array<Candidate,512> sounding{},repeated{};
-    int repeatCount=0;std::int64_t repeatGrid=std::numeric_limits<std::int64_t>::min();
+    int repeatCount=0,repeatGate=100;std::int64_t repeatGrid=std::numeric_limits<std::int64_t>::min();
     std::array<bool,16> sustain{};
     std::uint64_t order=0,index=0;
     std::uint32_t random=0x5c82a491u,probRandom=0x76a43c91u;
@@ -23,6 +23,7 @@ class MotionArpEngine
     bool wasEnabled=false,prepared=false,resetPending=false,dirty=true,previousHold=false,previousLatch=false;
     int previousMode=-1,previousOctaves=0,previousPattern=-1;
     MotionArpPattern previousPatternData;
+    std::int64_t lastBar=std::numeric_limits<std::int64_t>::min();
     double previousBpm=0;
     juce::MidiBuffer scratch;
     void select(Key& k,bool value)
@@ -81,12 +82,13 @@ class MotionArpEngine
         {
             if(repeatGrid!=grid)return;
             for(int i=0;i<repeatCount;++i)emit(repeated[i],pos);
-            offAt=t+std::max<std::int64_t>(1,(std::int64_t)std::llround(stepSamples*a.gate/100.0));
+            offAt=t+std::max<std::int64_t>(1,(std::int64_t)std::llround(stepSamples*a.gate*repeatGate/10000.0));
             return;
         }
         repeatCount=0;repeatGrid=grid;
         const int patternStep=(int)((grid%pattern.length+pattern.length)%pattern.length);
         playedStep.store(patternStep);
+        repeatGate=pattern.gate(patternStep);
         const int chance=(a.probability*pattern.probability(patternStep)+50)/100;
         probRandom^=probRandom<<13;probRandom^=probRandom>>17;probRandom^=probRandom<<5;
         if(chance==0||(chance<100&&probRandom%100u>=(unsigned)chance))
@@ -94,7 +96,7 @@ class MotionArpEngine
         auto generate=[&](Candidate c)
         {
             const int emphasis=pattern.accent(patternStep)?100+a.accent:100;
-            c.velocity=std::clamp((c.velocity*a.velocity*emphasis+5000)/10000,1,127);
+            c.velocity=std::clamp((c.velocity*a.velocity*emphasis*pattern.velocity(patternStep)+500000)/1000000,1,127);
             if(repeatCount<512){repeated[repeatCount++]=c;emit(c,pos);}
         };
         if(a.mode==6)
@@ -122,13 +124,13 @@ class MotionArpEngine
             else {which=(int)(index%(unsigned)n);if(a.mode==1)which=n-1-which;}
             generate(choices[which]);
         }
-        ++index;offAt=t+std::max<std::int64_t>(1,(std::int64_t)std::llround(stepSamples*a.gate/100.0));
+        ++index;offAt=t+std::max<std::int64_t>(1,(std::int64_t)std::llround(stepSamples*a.gate*repeatGate/10000.0));
 
     }
 public:
-    std::atomic<int> playedNote{-1},playedStep{-1},heldKeys{0};
+    std::atomic<int> playedNote{-1},playedStep{-1},heldKeys{0},playingPattern{-1};
     void prepare(){scratch.ensureSize(65536);resetPending=prepared&&wasEnabled;prepared=true;previousBpm=0;}
-    void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,MotionArpSettings a,bool bypass,bool discontinuity,MotionArpPattern pattern={})
+    void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,MotionArpSettings a,bool bypass,bool discontinuity,MotionArpPattern pattern={},double barQuarter=0)
     {
         if(samples<=0)return;
         a.sanitize();pattern.sanitize();const bool enabled=a.enabled&&!bypass,transition=enabled!=wasEnabled;
@@ -136,12 +138,12 @@ public:
         scratch.clear();
         if(transition||discontinuity||resetPending)
         {
-            release(0);clear();playedNote.store(-1);playedStep.store(-1);
+            release(0);clear();playedNote.store(-1);playedStep.store(-1);previousPattern=-1;lastBar=std::numeric_limits<std::int64_t>::min();playingPattern.store(-1);
             for(int ch=1;ch<=16;++ch){scratch.addEvent(juce::MidiMessage::allNotesOff(ch),0);scratch.addEvent(juce::MidiMessage::allSoundOff(ch),0);}
         }
         resetPending=false;wasEnabled=enabled;
         if(!enabled){for(auto e:midi)scratch.addEvent(e.getMessage(),e.samplePosition);midi.swapWith(scratch);heldKeys.store(0);cursor+=samples;return;}
-        if(a.pattern!=previousPattern||pattern!=previousPatternData){repeatCount=0;previousPattern=a.pattern;previousPatternData=pattern;}
+        if(previousPattern<0||barQuarter<=0||a.pattern==previousPattern){if(a.pattern!=previousPattern||pattern!=previousPatternData){repeatCount=0;previousPattern=a.pattern;previousPatternData=pattern;}playingPattern.store(previousPattern);}
         if(a.mode!=previousMode||a.octaves!=previousOctaves){index=0;repeatCount=0;previousMode=a.mode;previousOctaves=a.octaves;dirty=true;}
         if(a.hold!=previousHold||a.latch!=previousLatch){prune(a);previousHold=a.hold;previousLatch=a.latch;}
         if(!heldCount){release(0);repeatCount=0;index=0;playedNote.store(-1);playedStep.store(-1);}
@@ -152,6 +154,7 @@ public:
         const double qStep=MotionArpSettings::quarters[(size_t)a.rate];
         const double perSample=bpm/(60.0*sampleRate),stepSamples=qStep/perSample;
         if(!std::isfinite(quarter))quarter=cursor*perSample;
+        if(barQuarter>0&&lastBar==std::numeric_limits<std::int64_t>::min())lastBar=(std::int64_t)std::floor(quarter/barQuarter+1e-9);
         // Grid positions are recomputed from musical phase, including odd-step swing.
         auto gridQ=[&](std::int64_t g){return (g+(g%2!=0?a.swing/100.0:0.0))*qStep;};
         auto intervalQ=[&](std::int64_t g){return (gridQ(g+1)-gridQ(g))/a.repeat;};
@@ -195,7 +198,16 @@ public:
                 }
             }
             if(!heldCount){release(pos);repeatCount=0;index=0;playedNote.store(-1);playedStep.store(-1);}
-            if(pos>=next){if(heldCount)step(pos,t,intervalQ(grid)/perSample,a,grid,pulse,pattern);advance();next=nextPosition();}
+            if(pos>=next)
+            {
+                if(pulse==0&&barQuarter>0)
+                {
+                    const auto bar=(std::int64_t)std::floor(gridQ(grid)/barQuarter+1e-9);
+                    if(bar!=lastBar){lastBar=bar;if(previousPattern!=a.pattern){repeatCount=0;previousPattern=a.pattern;previousPatternData=pattern;playingPattern.store(previousPattern);}}
+                }
+                if(heldCount)step(pos,t,intervalQ(grid)/perSample,a,grid,pulse,previousPatternData);
+                advance();next=nextPosition();
+            }
             int upcoming=samples;
             if(it!=end)upcoming=std::min(upcoming,(*it).samplePosition);
             upcoming=std::min(upcoming,next);

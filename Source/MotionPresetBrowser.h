@@ -12,6 +12,8 @@ inline void motionWriteArpBank(juce::XmlElement& x,const MotionArpBank& bank)
     {
         auto* p=node->createNewChildElement("Pattern");p->setAttribute("slot",i);p->setAttribute("length",bank[i].length);
         for(int j=0;j<4;++j)p->setAttribute("w"+juce::String(j),juce::String((juce::int64)bank[i].words[j]));
+        p->setAttribute("name",juce::String::fromUTF8(bank[i].name.data()));
+        for(int j=0;j<32;++j)if(bank[i].details[j])p->setAttribute("d"+juce::String(j),(int)bank[i].details[j]);
     }
 }
 inline MotionArpBank motionReadArpBank(const juce::XmlElement& x)
@@ -23,6 +25,8 @@ inline MotionArpBank motionReadArpBank(const juce::XmlElement& x)
         const int i=p->getIntAttribute("slot",-1);if(i<0||i>=16)continue;
         auto& dst=bank[i];dst.length=p->getIntAttribute("length",16);
         for(int j=0;j<4;++j){const auto v=p->getStringAttribute("w"+juce::String(j),juce::String((juce::int64)dst.words[j])).getLargeIntValue();if(v>=0&&v<=4294967295LL)dst.words[j]=(std::uint32_t)v;}
+        p->getStringAttribute("name").substring(0,12).copyToUTF8(dst.name.data(),dst.name.size());
+        for(int j=0;j<32;++j){const int v=p->getIntAttribute("d"+juce::String(j),0);dst.details[j]=v>0&&v<8388608?(std::uint32_t)v:0;}
         dst.sanitize();
     }
     return bank;
@@ -68,7 +72,7 @@ public:
         if(isolatedDirectory==juce::File()){report+="Test directory required";return false;}
         open();
         const int initial=count();
-        MotionSnapshot sample;sample.values={20,40,60,80};sample.channel=5;sample.routes={20,-1,74,-1};sample.globals={-7,120,65,20};sample.globalRoutes={-1,199,-1,-1};sample.sync={true,13550,68,8};sample.maps[0]=PerformanceState::makeMap(2,32,96);sample.matrix[0]=PerformanceState::makeRoute(0,7,111,1);sample.matrix[3]=PerformanceState::makeRoute(0,90,12,2);sample.arp={true,7,3,2,55};sample.arp.swing=25;sample.arp.velocity=137;sample.arp.repeat=3;sample.arp.probability=83;sample.arp.accent=42;sample.arp.pattern=11;sample.arpBank[11].length=24;sample.arpBank[11].setStep(7,5);
+        MotionSnapshot sample;sample.values={20,40,60,80};sample.channel=5;sample.routes={20,-1,74,-1};sample.globals={-7,120,65,20};sample.globalRoutes={-1,199,-1,-1};sample.sync={true,13550,68,8};sample.maps[0]=PerformanceState::makeMap(2,32,96);sample.matrix[0]=PerformanceState::makeRoute(0,7,111,1);sample.matrix[3]=PerformanceState::makeRoute(0,90,12,2);sample.arp={true,7,3,2,55};sample.arp.swing=25;sample.arp.velocity=137;sample.arp.repeat=3;sample.arp.probability=83;sample.arp.accent=42;sample.arp.pattern=11;sample.arpBank[11].length=24;sample.arpBank[11].setStep(7,5);sample.arpBank[11].setDetail(7,37,142,65);juce::String::fromUTF8(u8"\u00c9lan").copyToUTF8(sample.arpBank[11].name.data(),sample.arpBank[11].name.size());
         capture=[sample]{return sample;};
         name.setText("QA isolated preset",false);saveUser();
         if(count()!=initial+1){report+="User save";return false;}

@@ -26,12 +26,14 @@ public:
     {
         std::array<std::atomic<std::uint32_t>,4> words{};
         std::atomic<int> length{16};
+        std::array<std::atomic<std::uint32_t>,32> details{};
+        std::array<std::atomic<char>,64> name{};
     };
     std::array<ArpPatternSlot,16> arpPatterns{};
-    MotionArpPattern arpPattern(int i)const noexcept
-    {MotionArpPattern v;i=std::clamp(i,0,15);for(int j=0;j<4;++j)v.words[j]=arpPatterns[i].words[j].load();v.length=arpPatterns[i].length.load();v.sanitize();return v;}
+    MotionArpPattern arpPattern(int i,bool includeName=true)const noexcept
+    {MotionArpPattern v;i=std::clamp(i,0,15);for(int j=0;j<4;++j)v.words[j]=arpPatterns[i].words[j].load();v.length=arpPatterns[i].length.load();for(int j=0;j<32;++j)v.details[j]=arpPatterns[i].details[j].load();if(includeName)for(int j=0;j<64;++j)v.name[j]=arpPatterns[i].name[j].load();v.sanitize();return v;}
     void setArpPattern(int i,MotionArpPattern v)noexcept
-    {if(i<0||i>=16)return;v.sanitize();for(int j=0;j<4;++j)arpPatterns[i].words[j].store(v.words[j]);arpPatterns[i].length.store(v.length);}
+    {if(i<0||i>=16)return;v.sanitize();for(int j=0;j<4;++j)arpPatterns[i].words[j].store(v.words[j]);for(int j=0;j<32;++j)arpPatterns[i].details[j].store(v.details[j]);for(int j=0;j<64;++j)arpPatterns[i].name[j].store(v.name[j]);arpPatterns[i].length.store(v.length);}
     MotionArpBank arpBank()const noexcept {MotionArpBank v;for(int i=0;i<16;++i)v[i]=arpPattern(i);return v;}
     void setArpBank(const MotionArpBank& v)noexcept{for(int i=0;i<16;++i)setArpPattern(i,v[i]);}
     MotionClock clock;
@@ -95,7 +97,7 @@ public:
         }
         const int bpm=transport.bpm100.load();
         const auto arp=arpSettings();
-        arpEngine.process(midi,samples,traceSampleRate,bpm>0?bpm/100.0:120.0,blockQuarter,arp,performance.bypass.load(),syncReset,arpPattern(arp.pattern));
+        arpEngine.process(midi,samples,traceSampleRate,bpm>0?bpm/100.0:120.0,blockQuarter,arp,performance.bypass.load(),syncReset,arpPattern(arp.pattern,false),4.0*std::clamp(transport.numerator.load(),1,64)/std::clamp(transport.denominator.load()>0?transport.denominator.load():4,1,64));
         globalEngine.process(midi,samples,traceSampleRate,bpm>0?bpm/100.0:120.0,blockQuarter,performance.effectiveGlobals(),performance.bypass.load(),syncDivision.load(),syncReset);
         for (const auto metadata : midi)
         {
@@ -749,6 +751,18 @@ public:
         historyStep(redoHistory,undoHistory);if(!p.arpPattern(2).accent(31)){report+="Pattern redo";return false;}
         apply(initial);undoHistory.clear();redoHistory.clear();timerCallback();return true;
     }
+    bool qualifyAdvancedPattern(juce::String& report)
+    {
+        const auto initial=snapshot();
+        arpSlots[3].onClick();arpLengths[3].onClick();arpSteps[31].onClick();
+        const int values[]={37,142,65};for(int i=0;i<3;++i){arpStepSliders[i].setValue(values[i],juce::dontSendNotification);arpStepSliders[i].onValueChange();}
+        arpName.setText(juce::String::fromUTF8(u8"\u00c9lan QA"),false);commitArpName();
+        const auto pattern=p.arpPattern(3);
+        if(pattern.probability(31)!=37||pattern.velocity(31)!=142||pattern.gate(31)!=65||juce::String::fromUTF8(pattern.name.data())!=juce::String::fromUTF8(u8"\u00c9lan QA")){report+="Advanced step edit";return false;}
+        manageArpPattern(3,104);if(p.arpPattern(4)!=pattern){report+="Duplicate pattern";return false;}
+        manageArpPattern(4,1);if(p.arpPattern(4)!=MotionArpPattern::factory(4)){report+="Reset pattern";return false;}
+        arpEditOpen=false;apply(initial);undoHistory.clear();redoHistory.clear();timerCallback();updateRollVisibility();return true;
+    }
     bool qualifyArpDynamics(juce::String& report)
     {
         const auto initial=snapshot();
@@ -759,6 +773,7 @@ public:
         historyStep(redoHistory,undoHistory);if(p.arpSettings().accent!=40){report+="ARP dynamics redo";return false;}
         apply(initial);undoHistory.clear();redoHistory.clear();timerCallback();return true;
     }
+    bool qualifyArpEditor(int w,int h,bool fr,juce::String& report,int scaleChoice=100){arpEditOpen=true;arpEditStep=0;return qualifyArp(w,h,fr,report,scaleChoice);}
     bool qualifyArp(int w,int h,bool fr,juce::String& report,int scaleChoice=100)
     {
         active=1;tabs[1].setToggleState(true,juce::dontSendNotification);
@@ -918,7 +933,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.3.3",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.3.4",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -974,6 +989,7 @@ private:
     {
         const bool arpShow=active==1&&!browser.isVisible();
         arpOn.setVisible(arpShow);for(auto& knob:arpDynamics)knob.setVisible(arpShow);
+        arpEditClose.setVisible(arpShow&&arpEditOpen);arpEditAccent.setVisible(arpShow&&arpEditOpen);arpEditMenu.setVisible(arpShow&&arpEditOpen);arpName.setVisible(arpShow&&arpEditOpen);for(auto& sl:arpStepSliders)sl.setVisible(arpShow&&arpEditOpen);
         for(auto& b:arpSlots)b.setVisible(arpShow);for(auto& b:arpLengths)b.setVisible(arpShow);for(int i=0;i<32;++i)arpSteps[i].setVisible(arpShow&&i<p.arpPattern(p.arpSettings().pattern).length);
         for(auto& b:arpRates)b.setVisible(arpShow);for(auto& b:arpOctaves)b.setVisible(arpShow);for(auto& b:arpModes)b.setVisible(arpShow);for(auto& b:arpFlags)b.setVisible(arpShow);
         const bool matrixShow=active==0&&!browser.isVisible()&&matrixOpen;
@@ -1012,18 +1028,49 @@ private:
             addChildComponent(knob);
         }
         for(int i=0;i<3;++i){auto& b=arpFlags[i];setup(b);b.onClick=[this,i]{auto a=p.arpSettings();remember();if(i==0)a.hold=!a.hold;if(i==1)a.latch=!a.latch;if(i==2)a.retrigger=!a.retrigger;p.setArp(a);refreshArp();};}
-        for(int i=0;i<16;++i){auto& b=arpSlots[i];setup(b);b.setButtonText(juce::String(i+1).paddedLeft('0',2));b.onClick=[this,i]{auto a=p.arpSettings();remember();a.pattern=i;p.setArp(a);refreshArp();updateRollVisibility();repaint();};}
+        for(int i=0;i<16;++i){auto& b=arpSlots[i];setup(b);b.setButtonText(juce::String(i+1).paddedLeft('0',2));b.onClick=[this,i]{commitArpName();auto a=p.arpSettings();remember();a.pattern=i;p.setArp(a);refreshArp();updateRollVisibility();repaint();};}
         for(int i=0;i<4;++i){auto& b=arpLengths[i];setup(b);b.setButtonText(juce::String(8*(i+1)));b.onClick=[this,i]{const int slot=p.arpSettings().pattern;auto pattern=p.arpPattern(slot);remember();pattern.length=8*(i+1);p.setArpPattern(slot,pattern);refreshArp();updateRollVisibility();repaint();};}
-        for(int i=0;i<32;++i){auto& b=arpSteps[i];setup(b);b.setButtonText(juce::String(i+1));b.onClick=[this,i]{showArpStepMenu(i);};}
+        for(int i=0;i<32;++i){auto& b=arpSteps[i];setup(b);b.setButtonText(juce::String(i+1));b.onClick=[this,i]{arpEditStep=i;arpEditOpen=true;refreshArp();updateRollVisibility();repaint();};}
+        setup(arpEditClose);arpEditClose.setButtonText("X");arpEditClose.onClick=[this]{commitArpName();arpEditOpen=false;updateRollVisibility();repaint();};
+        setup(arpEditAccent);arpEditAccent.onClick=[this]{applyArpStep(p.arpSettings().pattern,arpEditStep,5);};
+        setup(arpEditMenu);arpEditMenu.setButtonText("...");arpEditMenu.onClick=[this]{showArpManagement();};
+        arpName.setInputRestrictions(12);arpName.setFont(juce::Font(12.0f));arpName.onReturnKey=[this]{commitArpName();arpName.giveAwayKeyboardFocus();};arpName.onFocusLost=[this]{commitArpName();};addChildComponent(arpName);
+        for(int i=0;i<3;++i)
+        {
+            auto& sl=arpStepSliders[i];sl.setSliderStyle(juce::Slider::LinearHorizontal);sl.setTextBoxStyle(juce::Slider::TextBoxRight,false,40,16);
+            sl.setRange(i==0?0:i==1?1:5,i==1?200:100,1);sl.setTextValueSuffix("%");sl.setColour(juce::Slider::trackColourId,juce::Colour(0xff32c5d5));
+            sl.onDragStart=[this]{arpStepDragging=true;remember();};sl.onDragEnd=[this]{arpStepDragging=false;};
+            sl.onValueChange=[this,i]{auto slot=p.arpSettings().pattern;auto pattern=p.arpPattern(slot);const int step=std::min(arpEditStep,pattern.length-1);int v[3]={pattern.probability(step),pattern.velocity(step),pattern.gate(step)};v[i]=(int)arpStepSliders[i].getValue();if(!arpStepDragging)remember();pattern.setDetail(step,v[0],v[1],v[2]);p.setArpPattern(slot,pattern);refreshArp();repaint();};
+            addChildComponent(sl);
+        }
         refreshArp();
+    }
+    void commitArpName()
+    {
+        if(!arpEditOpen)return;const int slot=p.arpSettings().pattern;auto pattern=p.arpPattern(slot);
+        auto name=arpName.getText().trim().substring(0,12);if(name==juce::String::fromUTF8(pattern.name.data()))return;
+        remember();pattern.name.fill(0);name.copyToUTF8(pattern.name.data(),pattern.name.size());p.setArpPattern(slot,pattern);repaint();
+    }
+    void manageArpPattern(int slot,int action)
+    {
+        if(action==1){remember();p.setArpPattern(slot,MotionArpPattern::factory(slot));}
+        else if(action>=100&&action<116&&action-100!=slot){remember();p.setArpPattern(action-100,p.arpPattern(slot));}
+        else return;
+        refreshArp();repaint();
+    }
+    void showArpManagement()
+    {
+        const int slot=p.arpSettings().pattern;juce::PopupMenu menu,copy;menu.setLookAndFeel(&motionLook);
+        menu.addItem(1,tr(u8"R\u00e9initialiser le pattern","Reset pattern"));
+        for(int i=0;i<16;++i)copy.addItem(100+i,juce::String(i+1),i!=slot);
+        menu.addSubMenu(tr("Dupliquer vers","Duplicate to"),copy);
+        juce::Component::SafePointer<MotionEditor> safe(this);menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&arpEditMenu),[safe,slot](int r){if(safe!=nullptr)safe->manageArpPattern(slot,r);});
     }
     void applyArpStep(int slot,int step,int action)
     {
         auto pattern=p.arpPattern(slot);if(step<0||step>=pattern.length)return;
-        int value=pattern.step(step);
-        if(action>=1&&action<=4)value=(value&4)|(action-1);
-        else if(action==5)value^=4;else return;
-        remember();pattern.setStep(step,value);p.setArpPattern(slot,pattern);refreshArp();repaint();
+        if(action<1||action>5)return;
+        remember();if(action==5)pattern.toggleAccent(step);else pattern.setDetail(step,MotionArpPattern::probabilities[action-1],pattern.velocity(step),pattern.gate(step));p.setArpPattern(slot,pattern);refreshArp();repaint();
     }
     void showArpStepMenu(int step)
     {
@@ -1044,12 +1091,19 @@ private:
         if(!arpDragging)for(int i=0;i<6;++i)arpDynamics[i].setValue(a.dynamic(i),juce::dontSendNotification);
         arpFlags[0].setButtonText(tr("MAINTIEN","HOLD"));arpFlags[1].setButtonText(tr(u8"M\u00c9MOIRE","LATCH"));arpFlags[2].setButtonText(tr("RELANCE","RETRIGGER"));
         arpFlags[0].setToggleState(a.hold,juce::dontSendNotification);arpFlags[1].setToggleState(a.latch,juce::dontSendNotification);arpFlags[2].setToggleState(a.retrigger,juce::dontSendNotification);
-        const auto pattern=p.arpPattern(a.pattern);
-        for(int i=0;i<16;++i)arpSlots[i].setToggleState(i==a.pattern,juce::dontSendNotification);
+        const auto pattern=p.arpPattern(a.pattern);arpEditStep=std::clamp(arpEditStep,0,pattern.length-1);
+        if(arpEditOpen)
+        {
+            if(!arpName.hasKeyboardFocus(false))arpName.setText(juce::String::fromUTF8(pattern.name.data()),false);
+            arpName.setTextToShowWhenEmpty(tr("Nom du pattern","Pattern name"),juce::Colour(0xff81919f));
+            arpEditAccent.setButtonText("ACC");arpEditAccent.setToggleState(pattern.accent(arpEditStep),juce::dontSendNotification);
+            if(!arpStepDragging){arpStepSliders[0].setValue(pattern.probability(arpEditStep),juce::dontSendNotification);arpStepSliders[1].setValue(pattern.velocity(arpEditStep),juce::dontSendNotification);arpStepSliders[2].setValue(pattern.gate(arpEditStep),juce::dontSendNotification);}
+        }
+        for(int i=0;i<16;++i){arpSlots[i].setToggleState(i==a.pattern,juce::dontSendNotification);arpSlots[i].setTooltip(juce::String::fromUTF8(p.arpPattern(i).name.data()));}
         for(int i=0;i<4;++i)arpLengths[i].setToggleState(pattern.length==8*(i+1),juce::dontSendNotification);
-        for(int i=0;i<32;++i){auto& b=arpSteps[i];const bool live=a.enabled&&!p.performance.bypass.load()&&p.arpEngine.playedStep.load()==i;
+        for(int i=0;i<32;++i){auto& b=arpSteps[i];const bool live=a.enabled&&!p.performance.bypass.load()&&p.arpEngine.playingPattern.load()==a.pattern&&p.arpEngine.playedStep.load()==i;
             b.setColour(juce::TextButton::buttonColourId,juce::Colour(pattern.probability(i)==0?0xff13191e:pattern.accent(i)?0xff625030:0xff1d4651));
-            b.setToggleState(live,juce::dontSendNotification);b.setTooltip(tr(u8"Probabilit\u00e9 ","Probability ")+juce::String(pattern.probability(i))+"% | Accent "+(pattern.accent(i)?tr("Oui","Yes"):tr("Non","No")));b.setVisible(active==1&&!browser.isVisible()&&i<pattern.length);}
+            b.setToggleState(live||(arpEditOpen&&i==arpEditStep),juce::dontSendNotification);b.setTooltip(tr(u8"Probabilit\u00e9 ","Probability ")+juce::String(pattern.probability(i))+"% | Accent "+(pattern.accent(i)?tr("Oui","Yes"):tr("Non","No")));b.setVisible(active==1&&!browser.isVisible()&&i<pattern.length);}
     }
     juce::Rectangle<int> arpLeft(juce::Rectangle<int> r)const{return r.removeFromLeft(r.getWidth()*34/100);}
     void layoutArp(juce::Rectangle<int> body)
@@ -1064,6 +1118,7 @@ private:
         body.removeFromLeft(body.getWidth()*34/100+4);auto lower=body.removeFromBottom(body.getHeight()*45/100);auto pattern=lower.removeFromRight(lower.getWidth()*36/100).reduced(4);lower.removeFromRight(4);lower=lower.reduced(5);
         pattern.removeFromTop(19);auto lengths=pattern.removeFromBottom(20);for(int i=0;i<4;++i)arpLengths[i].setBounds(lengths.removeFromLeft(lengths.getWidth()/(4-i)).reduced(1));
         for(int row=0;row<2;++row){auto strip=pattern.removeFromTop(pattern.getHeight()/(2-row));for(int col=0;col<8;++col)arpSlots[row*8+col].setBounds(strip.removeFromLeft(strip.getWidth()/(8-col)).reduced(1));}
+        auto edit=body.reduced(5);edit.removeFromBottom(36);edit.removeFromTop(19);auto actions=edit.removeFromTop(20);arpEditClose.setBounds(actions.removeFromRight(26).reduced(1));arpEditMenu.setBounds(actions.removeFromRight(30).reduced(1));arpEditAccent.setBounds(actions.removeFromRight(45).reduced(1));arpName.setBounds(actions.reduced(1));for(int i=0;i<3;++i){auto cell=edit.removeFromLeft(edit.getWidth()/(3-i)).reduced(2,0);cell.removeFromTop(11);arpStepSliders[i].setBounds(cell);}
         auto steps=body.reduced(5).removeFromBottom(36);for(int row=0;row<2;++row){auto strip=steps.removeFromTop(18);for(int col=0;col<16;++col)arpSteps[row*16+col].setBounds(strip.removeFromLeft(strip.getWidth()/(16-col)).reduced(1));}
         lower.removeFromTop(19);auto flagRow=lower.removeFromBottom(22);for(int i=0;i<3;++i)arpFlags[i].setBounds(flagRow.removeFromLeft(flagRow.getWidth()/(3-i)).reduced(1));for(int i=0;i<6;++i){auto cell=lower.removeFromLeft(lower.getWidth()/(6-i)).reduced(2,0);cell.removeFromTop(11);arpDynamics[i].setBounds(cell);}
     }
@@ -1079,9 +1134,16 @@ private:
         engine.removeFromTop(engine.getHeight()*56/100);g.drawFittedText(tr("OCTAVES","OCTAVE RANGE"),engine.removeFromTop(12),juce::Justification::centredLeft,1);
         inside.removeFromTop(4);homeTitle(g,inside.removeFromTop(19),tr("MODE ARP","ARP MODE"));
         auto lower=body.removeFromBottom(body.getHeight()*45/100);body.removeFromBottom(4);
-        panel(g,body);auto visual=body.reduced(5);homeTitle(g,visual.removeFromTop(19),tr("VISUALISEUR ARP","PATTERN VISUALIZER"),tr(u8"SORTIE R\u00c9ELLE","LIVE OUTPUT"));
-        visual.removeFromBottom(36);drawTrace(g,visual,p.outputTrace,true,true);
-        auto pattern=lower.removeFromRight(lower.getWidth()*36/100);lower.removeFromRight(4);panel(g,pattern);auto patternHeader=pattern.reduced(4).removeFromTop(19);homeTitle(g,patternHeader,"PATTERN",juce::String(a.pattern+1)+"/16");
+        panel(g,body);auto visual=body.reduced(5);homeTitle(g,visual.removeFromTop(19),tr("VISUALISEUR ARP","PATTERN VISUALIZER"),arpEditOpen?tr("PAS ","STEP ")+juce::String(arpEditStep+1):tr(u8"SORTIE R\u00c9ELLE","LIVE OUTPUT"));
+        visual.removeFromBottom(36);
+        if(!arpEditOpen)drawTrace(g,visual,p.outputTrace,true,true);
+        else
+        {
+            visual.removeFromTop(20);const char* fr[]={"PROBA.",u8"V\u00c9LOCIT\u00c9","GATE"};const char* en[]={"PROB.","VELOCITY","GATE"};
+            g.setColour(juce::Colour(0xffaebdc9));g.setFont(10);
+            for(int i=0;i<3;++i){auto cell=visual.removeFromLeft(visual.getWidth()/(3-i)).reduced(2,0);g.drawFittedText(tr(fr[i],en[i])+" "+juce::String(arpEditStep+1),cell.removeFromTop(11),juce::Justification::centred,1);}
+        }
+        auto pattern=lower.removeFromRight(lower.getWidth()*36/100);lower.removeFromRight(4);panel(g,pattern);auto patternHeader=pattern.reduced(4).removeFromTop(19);homeTitle(g,patternHeader,"PATTERN",juce::String(a.pattern+1)+"/16"+(a.enabled&&p.arpEngine.playingPattern.load()>=0&&p.arpEngine.playingPattern.load()!=a.pattern?" *":""));
         panel(g,lower);auto controls=lower.reduced(5);homeTitle(g,controls.removeFromTop(19),tr("DYNAMIQUE & TEMPS","DYNAMICS & TIMING"));controls.removeFromBottom(22);
         const char* fr[]={"GATE","SWING",u8"V\u00c9LOCIT\u00c9",u8"R\u00c9P\u00c9T.","PROBA.","ACCENT"};
         const char* en[]={"GATE","SWING","VELOCITY","REPEAT","PROB.","ACCENT"};
@@ -1691,7 +1753,7 @@ private:
     int inputHold=0,outputHold=0;
     std::array<juce::Slider,4> macros,globalKnobs,centralMacros;
     std::array<juce::TextButton,4> mapButtons;
-    juce::TextButton arpOn;std::array<juce::TextButton,12> arpRates;std::array<juce::TextButton,8> arpOctaves;std::array<MotionArpModeButton,9> arpModes;std::array<juce::TextButton,3> arpFlags;std::array<juce::Slider,6> arpDynamics;std::array<juce::TextButton,16> arpSlots;std::array<juce::TextButton,4> arpLengths;std::array<juce::TextButton,32> arpSteps;bool arpDragging=false;
+    juce::TextButton arpOn;std::array<juce::TextButton,12> arpRates;std::array<juce::TextButton,8> arpOctaves;std::array<MotionArpModeButton,9> arpModes;std::array<juce::TextButton,3> arpFlags;std::array<juce::Slider,6> arpDynamics;std::array<juce::TextButton,16> arpSlots;std::array<juce::TextButton,4> arpLengths;std::array<juce::TextButton,32> arpSteps;juce::TextButton arpEditClose,arpEditAccent,arpEditMenu;juce::TextEditor arpName;std::array<juce::Slider,3> arpStepSliders;bool arpEditOpen=false,arpStepDragging=false;int arpEditStep=0;bool arpDragging=false;
     juce::TextButton matrixClose;juce::ComboBox matrixSource;
     std::array<juce::ComboBox,4> matrixOwners,matrixCurves;
     std::array<juce::Slider,4> matrixLow,matrixHigh;

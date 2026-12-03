@@ -406,6 +406,40 @@ int main(int argc,char** argv)
         if(!(restored->arpSettings()==a)||restored->arpBank()!=proc->arpBank())return 119;
         for(int slot=0;slot<16;++slot)for(int len:{8,16,24,32}){auto p=MotionArpPattern::factory(slot);p.length=len;p.sanitize();if(p.length!=len)return 120;}
     }
+    std::cerr<<"[NativeGeometry] precise pattern qualification"<<std::endl;
+    {
+        auto bank=motionDefaultArpBank();for(int slot=0;slot<16;++slot)for(int step=0;step<32;++step)
+        {auto& p=bank[slot];const int chance=(slot*32+step)%101,vel=1+(slot*32+step)%200,gate=5+(slot*32+step)%96;p.setDetail(step,chance,vel,gate);if(p.probability(step)!=chance||p.velocity(step)!=vel||p.gate(step)!=gate)return 126;}
+        juce::XmlElement state("Bank");motionWriteArpBank(state,bank);if(motionReadArpBank(state)!=bank)return 127;
+        auto unit=std::make_unique<MotionArpEngine>();unit->prepare();
+        MotionArpSettings a{true,4,1,0,100};MotionArpPattern p;p.setDetail(0,100,50,25);
+        juce::MidiBuffer ev;ev.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);
+        unit->process(ev,6000,48000,120,0,a,false,false,p,4);
+        bool on=false,off=false;for(auto event:ev){auto m=event.getMessage();on|=m.isNoteOn()&&m.getVelocity()==50&&event.samplePosition==0;off|=m.isNoteOff()&&event.samplePosition==1500;}if(!on||!off)return 128;
+        a.pattern=1;MotionArpPattern silent;for(int i=0;i<32;++i)silent.setDetail(i,0,100,100);
+        ev.clear();unit->process(ev,6000,48000,120,.25,a,false,false,silent,4);
+        if(unit->playingPattern.load()!=0)return 129;
+        ev.clear();unit->process(ev,6000,48000,120,4,a,false,false,silent,4);
+        if(unit->playingPattern.load()!=1)return 130;for(auto event:ev)if(event.getMessage().isNoteOn())return 131;
+    }
+    juce::String combinedTiming="buffer_samples,blocks,mean_us,max_us,note_on,note_off\n";
+    for(int buffer:{32,64,128,256,512,1024,2048})
+    {
+        auto proc=std::make_unique<MotionProcessor>();proc->prepareToPlay(48000,buffer);proc->setSync({true,12000,44,16});
+        MotionArpSettings a{true,4,1,6,50};a.repeat=2;proc->setArp(a);juce::MidiBuffer ev;ev.ensureSize(65536);
+        int blocks=0,on=0,off=0;double sum=0,peak=0;
+        for(int t=0;t<24000;t+=buffer)
+        {
+            const int size=std::min(buffer,24000-t);juce::AudioBuffer<float> audio(1,size);ev.clear();
+            if(t==0)for(int ch=1;ch<=16;++ch)for(int n=36;n<68;++n)ev.addEvent(juce::MidiMessage::noteOn(ch,n,(juce::uint8)100),0);
+            auto begin=juce::Time::getMillisecondCounterHiRes();proc->processBlock(audio,ev);
+            const double us=(juce::Time::getMillisecondCounterHiRes()-begin)*1000.0;sum+=us;peak=std::max(peak,us);++blocks;
+            for(auto event:ev){if(event.getMessage().isNoteOn())++on;if(event.getMessage().isNoteOff())++off;}
+        }
+        if(on!=4096||off!=4096)return 132;
+        combinedTiming+=juce::String(buffer)+","+juce::String(blocks)+","+juce::String(sum/blocks,3)+","+juce::String(peak,3)+","+juce::String(on)+","+juce::String(off)+"\n";
+    }
+    if(!dir.getChildFile("arp-combined-timing.csv").replaceWithText(combinedTiming))return 133;
     std::cerr<<"[NativeGeometry] editor and presets"<<std::endl;
     auto visualProcessorStorage=std::make_unique<MotionProcessor>();auto& visualProcessor=*visualProcessorStorage;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
@@ -416,6 +450,7 @@ int main(int argc,char** argv)
         if(!headerEditor.qualifyMatrixWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 70;}
         if(!headerEditor.qualifyArpDynamics(workflowReport)){std::cerr<<workflowReport.toStdString();return 115;}
         if(!headerEditor.qualifyArpPatternWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 121;}
+        if(!headerEditor.qualifyAdvancedPattern(workflowReport)){std::cerr<<workflowReport.toStdString();return 134;}
         if(!headerEditor.qualifyWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 14;}
     }
     {
@@ -507,6 +542,14 @@ int main(int argc,char** argv)
         auto file=dir.getChildFile(juce::String(labels[i])+"-"+(fr?"fr":"en")+"-arp-pattern32.png");
         {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 124;stream.flush();}
         if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 125;
+    }
+    for(int i=0;i<6;++i)for(bool fr:{true,false})
+    {
+        juce::String report;if(!editor.qualifyArpEditor(widths[i],heights[i],fr,report,scales[i])){std::cerr<<report.toStdString();return 135;}
+        auto image=editor.createComponentSnapshot(editor.getLocalBounds());if(!motionHasVisibleContent(image))return 136;
+        auto file=dir.getChildFile(juce::String(labels[i])+"-"+(fr?"fr":"en")+"-arp-editor.png");
+        {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 137;stream.flush();}
+        if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 138;
     }
     std::cout<<"Native child geometry checks and PNG captures: "<<total<<"; plus 12 matrix and 4 context-menu item-render images\n";
     return total==24?0:6;
