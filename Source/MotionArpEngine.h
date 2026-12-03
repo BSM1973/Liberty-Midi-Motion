@@ -179,6 +179,13 @@ public:
         if(!std::isfinite(quarter))quarter=cursor*perSample;
         auto barStart=[&](double q){return barOrigin+std::floor((q-barOrigin)/barQuarter+1e-9)*barQuarter;};
         if(barQuarter>0&&!std::isfinite(lastBar))lastBar=barStart(quarter);
+        // Preserve the clock bookkeeping while avoiding scheduler work when idle.
+        if(!heldCount&&!soundingCount&&!repeatCount&&midi.isEmpty()&&scratch.isEmpty())
+        {
+            previousEndQ=quarter+samples*perSample;previousLastQ=quarter+(samples-1)*perSample;
+            previousRate=a.rate;previousSwing=a.swing;previousRepeat=a.repeat;
+            heldKeys.store(0,std::memory_order_relaxed);cursor+=samples;return;
+        }
         // Grid positions are recomputed from musical phase, including odd-step swing.
         auto gridQ=[&](std::int64_t g){return (g+(g%2!=0?a.swing/100.0:0.0))*qStep;};
         auto intervalQ=[&](std::int64_t g){return (gridQ(g+1)-gridQ(g))/a.repeat;};
