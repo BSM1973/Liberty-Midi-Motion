@@ -62,6 +62,28 @@ int main(int argc,char** argv)
     midi.clear();processor.performance.setBypass(false);processor.processBlock(audio,midi);
     int macros=0;for(const auto event:midi){auto m=event.getMessage();if(m.isController()&&m.getControllerNumber()>=20&&m.getControllerNumber()<=23)++macros;}
     if(macros!=4)return 13;
+    // Real processor note timing and emergency channel termination.
+    MotionProcessor duration;duration.prepareToPlay(48000,4800);
+    juce::AudioBuffer<float> block(1,4800);juce::MidiBuffer notes;
+    notes.addEvent(juce::MidiMessage::noteOn(2,60,(juce::uint8)100),480);
+    duration.processBlock(block,notes);notes.clear();
+    notes.addEvent(juce::MidiMessage::noteOff(2,60),960);
+    duration.processBlock(block,notes);
+    auto spans=motionCollectSpans(duration.outputTrace,200,8000);
+    if(spans.size()!=1||spans[0].held||spans[0].start.tick!=10||spans[0].end!=120)return 28;
+    notes.clear();notes.addEvent(juce::MidiMessage::noteOn(3,62,(juce::uint8)88),0);duration.processBlock(block,notes);
+    notes.clear();duration.panicRequested.store(true);duration.processBlock(block,notes);
+    spans=motionCollectSpans(duration.outputTrace,400,8000);
+    if(spans.size()!=2||spans[1].held||spans[1].end!=399)return 29;
+    MotionNoteTrace pair;
+    pair.push(0,60,90,1,true);pair.push(10,60,80,2,true);pair.push(20,60,70,1,true);
+    pair.push(30,60,0,1,false);pair.push(40,0,0,2,false,true);
+    spans=motionCollectSpans(pair,50,100);
+    if(spans.size()!=3||spans[0].end!=30||spans[0].held||spans[1].end!=40||spans[1].held||!spans[2].held)return 30;
+    auto grid=MotionGrid::make(12000,4,4,4,250);
+    if(grid.windowMs!=8000||grid.phaseMs!=250||!grid.hostPhase)return 31;
+    grid=MotionGrid::make(12000,6,8,2,0);
+    if(grid.windowMs!=3000||!grid.hostTempo)return 32;
     MotionNoteTrace wrap;
     for(unsigned i=0;i<600;++i)wrap.push(i,60,90,1,true);
     if(wrap.read(0,e)||!wrap.read(599,e)||e.tick!=599||e.note!=60)return 27;

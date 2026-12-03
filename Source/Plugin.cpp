@@ -36,7 +36,7 @@ public:
     { return l.getMainInputChannelSet().isDisabled() && l.getMainOutputChannelSet().isDisabled(); }
     void processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override
     {
-        updateTransport();
+        updateTransport(audio.getNumSamples());
         for (const auto metadata : midi)
         {
             auto msg = metadata.getMessage();
@@ -77,13 +77,16 @@ public:
     }
     void recordNote(MotionNoteTrace& trace,const juce::MidiMessage& msg,int sample) noexcept
     {
+        const auto time=(unsigned)std::fmod(traceMs+1000.0*juce::jmax(0,sample)/traceSampleRate,4294967296.0);
         if(msg.isNoteOnOrOff())
-            trace.push((unsigned)std::fmod(traceMs+1000.0*juce::jmax(0,sample)/traceSampleRate,4294967296.0),msg.getNoteNumber(),msg.getVelocity(),msg.getChannel(),msg.isNoteOn());
+            trace.push(time,msg.getNoteNumber(),msg.getVelocity(),msg.getChannel(),msg.isNoteOn());
+        else if(msg.isAllNotesOff()||msg.isAllSoundOff())
+            trace.push(time,0,0,msg.getChannel(),false,true);
     }
-    void updateTransport()
+    void updateTransport(int samples)
     {
         transport.available.store(false);transport.bpm100.store(0);transport.numerator.store(0);transport.denominator.store(0);
-        transport.playing.store(0);transport.bar.store(-1);transport.beat.store(-1);transport.tick.store(-1);
+        transport.playing.store(0);transport.bar.store(-1);transport.beat.store(-1);transport.tick.store(-1);transport.barPhaseMs.store(-1);
         if(auto* ph=getPlayHead())if(auto pos=ph->getPosition())
         {
             transport.available.store(true);transport.playing.store(pos->getIsPlaying()?1:0);
@@ -96,7 +99,17 @@ public:
                     if(std::isfinite(*ppq)&&std::isfinite(*start)&&sig->denominator>0)
                     {
                         const double beats=(*ppq-*start)*sig->denominator/4.0;
-                        if(beats>=0&&beats<10000){transport.beat.store((int)beats+1);transport.tick.store((int)((beats-std::floor(beats))*960));}
+                        if(beats>=0&&beats<10000)
+                        {
+                            transport.beat.store((int)beats+1);transport.tick.store((int)((beats-std::floor(beats))*960));
+                            const auto bpm=transport.bpm100.load();
+                            if(bpm>0&&sig->numerator>0&&sig->numerator<=64&&sig->denominator<=64)
+                            {
+                                const double barMs=6000000.0/bpm*4*sig->numerator/sig->denominator;
+                                const double phase=(*ppq-*start)*6000000.0/bpm+(pos->getIsPlaying()?1000.0*samples/traceSampleRate:0.0);
+                                if(phase>=0&&phase<1e10&&barMs>0)transport.barPhaseMs.store((int)std::fmod(phase,barMs));
+                            }
+                        }
                     }
                 }
             }
@@ -280,7 +293,7 @@ public:
             b.setButtonText(tabName(i)); b.setClickingTogglesState(true);
             b.setRadioGroupId(100); b.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff202c38));
             b.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff14545e));
-            b.onClick = [this,i]{ active=i; repaint(); }; addAndMakeVisible(b);
+            b.onClick = [this,i]{ active=i; updateRollVisibility(); repaint(); }; addAndMakeVisible(b);
         }
         language.addItem(juce::String::fromUTF8(u8"Fran\u00e7ais"), 1);
         language.addItem("English", 2);
@@ -386,8 +399,15 @@ public:
         scale.onChange=[this] {p.uiScale.store(scale.getSelectedId()); applyScale();};
         addAndMakeVisible(scale);
         keyboard.setScrollButtonsVisible(false);
+        for(int d:{4,8,16,32})rollDivision.addItem("1/"+juce::String(d),d);
+        for(int b:{1,2,4,8})rollBars.addItem(juce::String(b)+" B",b);
+        for(int n:{12,24,48,128})rollRange.addItem(juce::String(n)+" N",n);
+        rollDivision.setSelectedId(16,juce::dontSendNotification);
+        rollBars.setSelectedId(4,juce::dontSendNotification);
+        rollRange.setSelectedId(24,juce::dontSendNotification);
+        for(auto* c:{&rollDivision,&rollBars,&rollRange}){c->onChange=[this]{repaint();};addAndMakeVisible(*c);}
         addAndMakeVisible(browserButton);
-        browserButton.onClick=[this]{browser.open();browser.setVisible(true);browser.toFront(false);};
+        browserButton.onClick=[this]{browser.open();browser.setVisible(true);updateRollVisibility();browser.toFront(false);};
         headerSave.onClick=[this]{browserButton.onClick();browser.focusSaveName();};
         headerFavorite.onClick=[this]{
             const int i=preset.getSelectedId()-1;
@@ -398,11 +418,11 @@ public:
         };
         addChildComponent(browser);
         browser.capture=[this]{return snapshot();};
-        browser.load=[this](int i){selectPreset(i+1);browser.setVisible(false);};
+        browser.load=[this](int i){selectPreset(i+1);browser.setVisible(false);updateRollVisibility();};
         browser.catalogChanged=[this]{rebuildPresetMenu();};
         browser.saved=[this](int i){if(i>=0&&i<browser.count()&&browser.presetState(i)==snapshot()){selectedPresetId=browser.presetId(i);preset.setSelectedId(i+1,juce::dontSendNotification);favoriteError=false;}};
         browser.open();
-        browser.close=[this]{browser.setVisible(false);};
+        browser.close=[this]{browser.setVisible(false);updateRollVisibility();};
         for(auto& m:macros) m.addMouseListener(this,false);
         modWheel.setColour(juce::Slider::trackColourId,juce::Colour(0xffb7a16e));
         refreshLanguage();
@@ -535,13 +555,14 @@ public:
     {
         p.uiScale.store(scaleChoice);scale.setSelectedId(scaleChoice,juce::dontSendNotification);
         p.french.store(fr);refreshLanguage();setSize(w,h);
-        browser.setVisible(library);
+        browser.setVisible(library);updateRollVisibility();
         if(library)browser.toFront(false);
         resized();
         if(!motionCheckChildren(*this,report)||!motionCheckButtonText(*this,report))return false;
         for(auto* box:{&language,&scale,&channelBox})if(!motionCheckComboText(*box,report)||!motionCheckComboOptions(*box,report))return false;
         if(!motionCheckComboText(preset,report)||!motionCheckComboOptions(preset,report,4))return false;
         if(library&&!browser.qualify(report))return false;
+        if(!library&&active==0)for(auto* box:{&rollDivision,&rollBars,&rollRange})if(!motionCheckComboOptions(*box,report)||!motionCheckComboText(*box,report))return false;
         if(scale.getSelectedId()!=scaleChoice||language.getSelectedId()!=(fr?1:2)){report+="Selection mismatch";return false;}
         return true;
     }
@@ -590,6 +611,9 @@ public:
         keyboard.setBounds(keyArea);
         keyboard.setKeyWidth((float)keyArea.getWidth()/36.0f);
         auto body=getLocalBounds().reduced(12);body.removeFromTop(headerHeight()+navHeight()+13);body.removeFromBottom(footerHeight()+8);browser.setBounds(body);
+        auto rollHeader=homeRollHeader(body);auto controls=rollHeader.removeFromRight(210);
+        for(auto* box:{&rollDivision,&rollBars,&rollRange})box->setBounds(controls.removeFromLeft(70).reduced(2,1));
+        updateRollVisibility();
     }
     void paint(juce::Graphics& g) override
     {
@@ -660,7 +684,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.0",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.1",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -710,24 +734,34 @@ private:
         g.setColour(juce::Colour(0xff81919f));g.setFont(10.0f);
         g.drawFittedText(info,r.reduced(6,0),juce::Justification::centredRight,1);
     }
-    unsigned historyWindow() const
+    void updateRollVisibility()
     {
-        const auto bpm=p.transport.bpm100.load(),n=p.transport.numerator.load(),d=p.transport.denominator.load();
-        if(bpm>0&&n>0&&d>0)return (unsigned)juce::jlimit(1000.0,60000.0,6000000.0/bpm*4*n*4/d);
-        return 8000;
+        const bool show=active==0&&!browser.isVisible();
+        for(auto* c:{&rollDivision,&rollBars,&rollRange})c->setVisible(show);
+    }
+    juce::Rectangle<int> homeRollHeader(juce::Rectangle<int> body) const
+    {
+        body.removeFromRight(body.getWidth()*30/100);body.removeFromRight(4);
+        body.removeFromBottom(body.getHeight()*30/100);body.removeFromBottom(4);
+        return body.reduced(5).removeFromTop(23);
     }
     void drawTrace(juce::Graphics& g,juce::Rectangle<int> area,const MotionNoteTrace& trace,bool velocity,bool keyboardLabels)
     {
         if(area.getWidth()<20||area.getHeight()<20)return;
+        juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(area);
         g.setColour(juce::Colour(0xff080e14));g.fillRoundedRectangle(area.toFloat(),3);
         auto vel=velocity?area.removeFromBottom(juce::jlimit(12,48,area.getHeight()/5)):juce::Rectangle<int>();
+        const int bars=keyboardLabels?juce::jlimit(1,8,rollBars.getSelectedId()):4;
+        const auto timing=MotionGrid::make(p.transport.bpm100.load(),p.transport.numerator.load(),p.transport.denominator.load(),bars,p.transport.barPhaseMs.load());
+        const auto now=p.transport.elapsedMs.load(),window=(unsigned)juce::jlimit(1.0,600000000.0,timing.windowMs);
+        auto spans=motionCollectSpans(trace,now,window);
         auto grid=area;int low=48,high=72;
-        const auto count=trace.count.load(std::memory_order_acquire);
-        const auto first=count>MotionNoteTrace::capacity?count-MotionNoteTrace::capacity:0;
-        const auto now=p.transport.elapsedMs.load(),window=historyWindow();
-        for(unsigned i=first;i<count;++i){MotionNoteTrace::Event e;if(trace.read(i,e)&&now-e.tick<=window){low=juce::jmin(low,e.note);high=juce::jmax(high,e.note);}}
+        for(const auto& n:spans){low=juce::jmin(low,n.start.note);high=juce::jmax(high,n.start.note);}
         if(keyboardLabels)
         {
+            const int range=juce::jlimit(12,128,rollRange.getSelectedId());
+            const int last=trace.lastNote.load(),centre=last>=0?last:60;
+            low=juce::jlimit(0,128-range,centre-range/2);high=low+range-1;
             auto keysArea=grid.removeFromLeft(30);
             const int rows=high-low+1;
             for(int i=0;i<rows;++i)
@@ -740,28 +774,57 @@ private:
             if(velocity)vel.removeFromLeft(30);
         }
         const int rows=high-low+1;
-        g.setColour(juce::Colour(0xff202c38));
-        for(int i=0;i<=rows;++i)g.drawHorizontalLine(grid.getY()+i*grid.getHeight()/rows,(float)grid.getX(),(float)grid.getRight());
-        for(int i=0;i<=16;++i)
+        auto ruler=keyboardLabels?grid.removeFromTop(13):juce::Rectangle<int>();
+        for(int i=0;i<rows;++i)
         {
-            const int x=grid.getX()+i*grid.getWidth()/16;
-            g.setColour(juce::Colour(i%4==0?0xff52616d:0xff202c38));
-            g.drawVerticalLine(x,(float)grid.getY(),(float)grid.getBottom());
+            const int y=grid.getY()+i*grid.getHeight()/rows,yy=grid.getY()+(i+1)*grid.getHeight()/rows;
+            const int pc=(high-i)%12;
+            g.setColour(juce::Colour((pc==1||pc==3||pc==6||pc==8||pc==10)?0xff101821:0xff0c131a));
+            g.fillRect(grid.getX(),y,grid.getWidth(),juce::jmax(1,yy-y));
+            g.setColour(juce::Colour(pc==0?0xff34414d:0xff202c38));g.drawHorizontalLine(y,(float)grid.getX(),(float)grid.getRight());
+        }
+        auto xFor=[&](double age){return grid.getRight()-(int)std::round(age*grid.getWidth()/window);};
+        const int division=keyboardLabels?juce::jmax(4,rollDivision.getSelectedId()):16;
+        const double step=timing.quarterMs*4/division;
+        if(step>0)
+        {
+            double phase=std::fmod(timing.phaseMs,step);
+            for(int i=0;i<4096&&phase+i*step<=window;++i)
+            {
+                const int x=xFor(phase+i*step);
+                g.setColour(juce::Colour(0xff202c38));g.drawVerticalLine(x,(float)grid.getY(),(float)grid.getBottom());
+            }
+        }
+        for(int i=0;i<=bars+1;++i)
+        {
+            const double age=timing.phaseMs+i*timing.barMs;if(age>window)break;
+            const int x=xFor(age);
+            g.setColour(juce::Colour(0xff52616d));g.drawVerticalLine(x,(float)grid.getY(),(float)grid.getBottom());
+            if(keyboardLabels)
+            {
+                g.setColour(juce::Colour(0xffb7a16e));g.setFont(9.0f);
+                const int bar=p.transport.bar.load();
+                const auto label=timing.hostPhase&&bar>=1&&bar-i>=1?juce::String(bar-i):juce::String("|");
+                g.drawFittedText(label,ruler.withX(x+2).withWidth(32).getIntersection(ruler),juce::Justification::centredLeft,1);
+            }
         }
         const unsigned colours[]={0xff32c5d5,0xff48d2a4,0xff7897df,0xffad86e5,0xffdca953,0xffdf789f};
-        for(unsigned i=first;i<count;++i)
+        for(const auto& n:spans)
         {
-            MotionNoteTrace::Event e;if(!trace.read(i,e)||!e.on||now-e.tick>window)continue;
-            const auto age=now-e.tick;const int x=grid.getRight()-(int)((double)age*grid.getWidth()/window);
+            const auto& e=n.start;if(e.note<low||e.note>high)continue;
+            const auto age=now-e.tick,endAge=now-n.end;
+            const int x=juce::jlimit(grid.getX(),grid.getRight()-1,xFor(juce::jmin(age,window)));
+            const int end=juce::jlimit(x+1,grid.getRight(),xFor(juce::jmin(endAge,window)));
             const int y=grid.getY()+(high-e.note)*grid.getHeight()/rows;
-            const auto c=juce::Colour(colours[e.channel%6]);g.setColour(c);
-            const int h=juce::jmax(2,grid.getHeight()/rows-1);
-            // Event markers, not inferred note durations.
-            g.fillRoundedRectangle((float)juce::jlimit(grid.getX(),grid.getRight()-2,x),(float)y,2.0f,(float)h,1);
-            if(velocity&&!vel.isEmpty())
+            const auto c=juce::Colour(colours[(e.channel-1)%6]);g.setColour(c);
+            const int h=juce::jmax(1,grid.getHeight()/rows-1);
+            auto block=juce::Rectangle<float>((float)x,(float)y,(float)(end-x),(float)h);
+            g.fillRoundedRectangle(block,1.5f);
+            if(n.held){g.setColour(juce::Colours::white.withAlpha(.65f));g.drawRoundedRectangle(block,1.5f,.7f);}
+            if(velocity&&!vel.isEmpty()&&age<=window)
             {
                 const int vh=juce::jmax(1,vel.getHeight()*e.velocity/127);
-                g.fillRect(juce::jlimit(vel.getX(),vel.getRight()-2,x),vel.getBottom()-vh,2,vh);
+                g.setColour(c);g.fillRect(juce::jlimit(vel.getX(),vel.getRight()-2,x),vel.getBottom()-vh,2,vh);
             }
         }
         g.setColour(juce::Colour(0xff32c5d5));g.drawVerticalLine(grid.getRight()-1,(float)grid.getY(),(float)grid.getBottom());
@@ -785,7 +848,9 @@ private:
         auto right=r.removeFromRight(r.getWidth()*30/100);r.removeFromRight(4);
         auto monitors=r.removeFromBottom(r.getHeight()*30/100);r.removeFromBottom(4);
         panel(g,r);auto roll=r.reduced(5);
-        homeTitle(g,roll.removeFromTop(23),"PIANO ROLL MIDI",tr("HISTORIQUE REEL","LIVE HISTORY"));
+        auto heading=roll.removeFromTop(23);heading.removeFromRight(210);
+        const auto timing=MotionGrid::make(p.transport.bpm100.load(),p.transport.numerator.load(),p.transport.denominator.load(),rollBars.getSelectedId(),p.transport.barPhaseMs.load());
+        homeTitle(g,heading,"PIANO ROLL MIDI",timing.hostPhase?tr(u8"GRILLE H\u00d4TE","HOST GRID"):timing.hostTempo?tr("TEMPO HOTE","HOST TEMPO"):tr(u8"GRILLE ESTIM\u00c9E","ESTIMATED GRID"));
         drawTrace(g,roll,p.outputTrace,true,true);
         auto input=monitors.removeFromLeft((monitors.getWidth()-4)/2);monitors.removeFromLeft(4);
         drawMonitorPanel(g,input,p.inputTrace,true);drawMonitorPanel(g,monitors,p.outputTrace,false);
@@ -833,6 +898,9 @@ private:
     void refreshLanguage()
     {
         displayedFrench = p.french.load();
+        rollDivision.setTooltip(tr("Division rythmique de la grille","Grid division"));
+        rollBars.setTooltip(tr("Zoom horizontal : mesures","Horizontal zoom: bars"));
+        rollRange.setTooltip(tr("Zoom vertical : notes visibles","Vertical zoom: visible notes"));
         browser.setLanguage(displayedFrench);
         headerSave.setButtonText(tr("SAUV.","SAVE"));
         headerSave.setTooltip(tr(u8"Enregistrer un pr\u00e9r\u00e9glage utilisateur","Save a user preset"));
@@ -1013,7 +1081,7 @@ private:
     std::array<juce::TextButton,7> tabs;
     MotionKeyboard keyboard;
     juce::Slider pitchWheel, modWheel;
-    juce::ComboBox channelBox, language, preset, scale;
+    juce::ComboBox channelBox, language, preset, scale,rollDivision,rollBars,rollRange;
     juce::TextButton panic, learn, prev, next, undo, redo, compareA, compareB, bypass, clearLearn;
     Snapshot bankA{},bankB{};
     std::vector<Snapshot> undoHistory,redoHistory;
