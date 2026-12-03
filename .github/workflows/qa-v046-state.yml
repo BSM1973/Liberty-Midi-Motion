@@ -1,0 +1,28 @@
+name: QA State Matrix v046
+on:
+  push:
+    branches: [qa/v046-state-matrix]
+permissions:
+  contents: read
+concurrency:
+  group: midi-motion-v046-state-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S Tests/StateQA -B build-state -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build-state --config Release --parallel 2
+      - run: ctest --test-dir build-state -C Release --verbose
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-state-matrix-${{ matrix.os }}
+          path: build-state/Testing/Temporary/
+          if-no-files-found: warn

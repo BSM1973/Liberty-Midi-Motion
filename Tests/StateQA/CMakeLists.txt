@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(MotionStateMatrix LANGUAGES CXX)
+enable_testing()
+add_executable(MotionStateMatrix ../MotionStateMatrix.cpp)
+target_include_directories(MotionStateMatrix PRIVATE ../../Source)
+target_compile_features(MotionStateMatrix PRIVATE cxx_std_17)
+add_test(NAME MotionStateMatrix COMMAND MotionStateMatrix)
