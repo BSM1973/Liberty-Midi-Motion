@@ -53,5 +53,13 @@ int main()
     if(!clock.update(false,true,true,8,120,48000,480,q))return 27;
     if(!clock.update(false,true,false,8,120,48000,480,q))return 28;
     if(!clock.update(true,true,false,8,90,48000,480,q))return 29;
+    PerformanceState m2;
+    m2.setMap(0,PerformanceState::makeMap(1,0,127));m2.set(0,127);
+    if(m2.effectiveGlobals()[0]!=24)return 30;
+    m2.setMap(1,PerformanceState::makeMap(1,127,0));m2.set(1,127);
+    if(m2.effectiveGlobals()[0]!=-24||m2.owner(0)!=1||m2.maps[0].load()!=PerformanceState::defaultMap)return 31;
+    m2.setMap(1,PerformanceState::defaultMap);if(m2.effectiveGlobals()[0]!=0)return 32;
+    m2.setMap(2,PerformanceState::makeMap(4,32,96));m2.set(2,127);
+    if(m2.effectiveGlobals()[3]!=38)return 33;
     return 0;
 }

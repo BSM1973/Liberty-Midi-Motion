@@ -209,11 +209,30 @@ int main(int argc,char** argv)
         matrix+=juce::String(rate)+","+juce::String(buffer)+","+juce::String(blocks)+",128,128,"+juce::String(sum/blocks,3)+","+juce::String(peak,3)+"\n";
     }
     if(!dir.getChildFile("realtime-matrix.csv").replaceWithText(matrix))return 59;
+    // Full 512 allocated voices over 16 channels, with sustain and actual release.
+    MotionGlobalEngine full;full.prepare(2048);juce::MidiBuffer dense;dense.ensureSize(65536);
+    for(int ch=1;ch<=16;++ch){dense.addEvent(juce::MidiMessage::controllerEvent(ch,64,127),0);for(int n=36;n<68;++n)dense.addEvent(juce::MidiMessage::noteOn(ch,n,(juce::uint8)100),1);}
+    full.process(dense,2048,48000,120,0,{0,100,100,0},false);
+    int fullOn=0,fullOff=0;for(auto event:dense){auto m=event.getMessage();if(m.isNoteOn())++fullOn;if(m.isNoteOff())++fullOff;}
+    if(fullOn!=512||fullOff!=0)return 60;
+    dense.clear();for(int ch=1;ch<=16;++ch)for(int n=36;n<68;++n)dense.addEvent(juce::MidiMessage::noteOff(ch,n),1);
+    full.process(dense,2048,48000,120,.1,{0,100,100,0},false);
+    for(auto event:dense)if(event.getMessage().isNoteOff())++fullOff;if(fullOff!=512)return 61;
+    dense.clear();full.process(dense,2048,48000,120,.2,{0,100,100,0},false,16,true);
+    int releasedPedals=0;for(auto event:dense){auto m=event.getMessage();if(m.isController()&&m.getControllerNumber()==64&&m.getControllerValue()==0)++releasedPedals;}
+    if(releasedPedals!=16)return 62;
+    MotionProcessor routed;routed.prepareToPlay(48000,256);routed.performance.setMap(0,PerformanceState::makeMap(1,0,127));routed.performance.set(0,127);
+    juce::AudioBuffer<float> routedAudio(1,256);dense.clear();dense.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),1);routed.processBlock(routedAudio,dense);
+    bool routeNote=false;for(auto event:dense){auto m=event.getMessage();routeNote|=m.isNoteOn()&&m.getNoteNumber()==84;}
+    if(!routeNote)return 63;
+    juce::MemoryBlock mappedState;routed.getStateInformation(mappedState);MotionProcessor mappedRestore;mappedRestore.setStateInformation(mappedState.getData(),(int)mappedState.getSize());
+    if(mappedRestore.performance.mappingSnapshot()!=routed.performance.mappingSnapshot())return 64;
     MotionProcessor visualProcessor;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
     juce::String workflowReport;
     {
         MotionEditor headerEditor(visualProcessor,headerDirectory);
+        if(!headerEditor.qualifyMacroRouting(workflowReport)){std::cerr<<workflowReport.toStdString();return 65;}
         if(!headerEditor.qualifyWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 14;}
     }
     if(!headerDirectory.deleteRecursively())return 17;
