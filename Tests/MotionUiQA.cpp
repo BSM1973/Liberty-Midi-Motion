@@ -649,6 +649,29 @@ int main(int argc,char** argv)
         if(unit->retainedKeys.load()!=0||unit->heldRoot.load()!=-1)return 211;
         for(auto event:ev)if(event.getMessage().isNoteOn())return 212;
     }
+    std::cerr<<"[NativeGeometry] SEQ unrelated channel panic preserves ratchets"<<std::endl;
+    {
+        auto unit=std::make_unique<MotionSeqEngine>();unit->prepare();
+        MotionSeqSettings v;v.enabled=true;v.steps[0].ratchet=4;v.steps[0].gate=50;
+        juce::MidiBuffer ev;
+        ev.addEvent(juce::MidiMessage::noteOn(1,48,(juce::uint8)100),0);
+        ev.addEvent(juce::MidiMessage::controllerEvent(16,64,127),0);
+        ev.addEvent(juce::MidiMessage::noteOn(16,67,(juce::uint8)100),0);
+        ev.addEvent(juce::MidiMessage::allNotesOff(1),32);
+        ev.addEvent(juce::MidiMessage::noteOff(16,67),64);
+        unit->process(ev,6000,48000,120,0,v,false,false);
+        int ons=0,offs=0;
+        for(auto event:ev)
+        {
+            const auto m=event.getMessage();
+            if(m.isNoteOn()){if(ons>=4||m.getChannel()!=16||m.getNoteNumber()!=67||event.samplePosition!=ons*1500){std::cerr<<"SEQ isolated panic onset "<<ons<<" at "<<event.samplePosition<<std::endl;return 221;}++ons;}
+            if(m.isNoteOff()){if(offs>=4||m.getChannel()!=16||m.getNoteNumber()!=67||event.samplePosition!=offs*1500+750){std::cerr<<"SEQ isolated panic release "<<offs<<" at "<<event.samplePosition<<std::endl;return 222;}++offs;}
+        }
+        if(ons!=4||offs!=4||unit->retainedKeys.load()!=1){std::cerr<<"SEQ isolated panic counts "<<ons<<"/"<<offs<<" retained "<<unit->retainedKeys.load()<<std::endl;return 223;}
+        ev.clear();ev.addEvent(juce::MidiMessage::allNotesOff(16),0);unit->process(ev,6000,48000,120,.25,v,false,false);
+        if(unit->retainedKeys.load()!=0||unit->heldRoot.load()!=-1)return 224;
+        for(auto event:ev)if(event.getMessage().isNoteOn())return 225;
+    }
     std::cerr<<"[NativeGeometry] SEQ 60-second combined endurance"<<std::endl;
     juce::String seqEndurance="buffer_samples,simulated_seconds,blocks,mean_us,max_us,over_budget,note_on,note_off,slot_switches,remaining_voices\n";
     for(int buffer:{32,64})
@@ -666,13 +689,13 @@ int main(int argc,char** argv)
             if(t==buffer*2)for(int note=36;note<68;++note)ev.addEvent(juce::MidiMessage::noteOff(16,note),0);
             auto begin=juce::Time::getMillisecondCounterHiRes();proc->processBlock(audio,ev);const double us=(juce::Time::getMillisecondCounterHiRes()-begin)*1000.0;sum+=us;peak=std::max(peak,us);if(us>buffer*1000000.0/48000)++late;++blocks;
             const int playing=proc->seqEngine.playingSlot.load();if(playing!=previous){++switches;previous=playing;}
-            for(auto event:ev){const auto m=event.getMessage();if(!m.isNoteOnOrOff())continue;if(event.samplePosition<0||event.samplePosition>=buffer||m.getChannel()!=16)return 213;
-                if(m.isNoteOn()){const int phase=std::min(29,(t+event.samplePosition)/bar);if(sounding>=0||m.getNoteNumber()!=67+(phase%16)%12)return 214;sounding=m.getNoteNumber();++on;}
-                else{if(sounding!=m.getNoteNumber())return 215;sounding=-1;++off;}}
+            for(auto event:ev){const auto m=event.getMessage();if(!m.isNoteOnOrOff())continue;if(event.samplePosition<0||event.samplePosition>=buffer||m.getChannel()!=16){std::cerr<<"SEQ endurance 213 buffer "<<buffer<<" block "<<t<<" sample "<<event.samplePosition<<" channel "<<m.getChannel()<<std::endl;return 213;}
+                if(m.isNoteOn()){const int phase=std::min(29,(t+event.samplePosition)/bar);if(sounding>=0||m.getNoteNumber()!=67+(phase%16)%12){std::cerr<<"SEQ endurance 214 buffer "<<buffer<<" block "<<t<<" sample "<<event.samplePosition<<" expected "<<67+(phase%16)%12<<" actual "<<m.getNoteNumber()<<" sounding "<<sounding<<" slot "<<playing<<std::endl;return 214;}sounding=m.getNoteNumber();++on;}
+                else{if(sounding!=m.getNoteNumber()){std::cerr<<"SEQ endurance 215 buffer "<<buffer<<" block "<<t<<" sounding "<<sounding<<" off "<<m.getNoteNumber()<<std::endl;return 215;}sounding=-1;++off;}}
         }
-        if(on!=1920||off!=1920||switches!=29||sounding>=0||proc->globalEngine.allocatedVoices()!=0||proc->seqEngine.retainedKeys.load()!=32)return 216;
-        ev.clear();ev.addEvent(juce::MidiMessage::controllerEvent(16,64,0),0);proc->processBlock(audio,ev);if(proc->seqEngine.retainedKeys.load()!=0||proc->globalEngine.allocatedVoices()!=0)return 217;
-        for(auto event:ev)if(event.getMessage().isNoteOn())return 218;
+        if(on!=1920||off!=1920||switches!=29||sounding>=0||proc->globalEngine.allocatedVoices()!=0||proc->seqEngine.retainedKeys.load()!=32){std::cerr<<"SEQ endurance 216 buffer "<<buffer<<" on "<<on<<" off "<<off<<" switches "<<switches<<" sounding "<<sounding<<" voices "<<proc->globalEngine.allocatedVoices()<<" retained "<<proc->seqEngine.retainedKeys.load()<<std::endl;return 216;}
+        ev.clear();ev.addEvent(juce::MidiMessage::controllerEvent(16,64,0),0);proc->processBlock(audio,ev);if(proc->seqEngine.retainedKeys.load()!=0||proc->globalEngine.allocatedVoices()!=0){std::cerr<<"SEQ endurance 217 buffer "<<buffer<<" retained "<<proc->seqEngine.retainedKeys.load()<<" voices "<<proc->globalEngine.allocatedVoices()<<std::endl;return 217;}
+        for(auto event:ev)if(event.getMessage().isNoteOn()){std::cerr<<"SEQ endurance 218 unexpected note after pedal release buffer "<<buffer<<std::endl;return 218;}
         seqEndurance+=juce::String(buffer)+",60,"+juce::String(blocks)+","+juce::String(sum/blocks,3)+","+juce::String(peak,3)+","+juce::String(late)+","+juce::String(on)+","+juce::String(off)+","+juce::String(switches)+","+juce::String(proc->globalEngine.allocatedVoices())+"\n";
     }
     if(!dir.getChildFile("seq-endurance.csv").replaceWithText(seqEndurance))return 219;

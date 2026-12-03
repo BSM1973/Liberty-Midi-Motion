@@ -38,9 +38,12 @@ class MotionSeqEngine
     }
     void clear(int channel=0)noexcept
     {
+        const int oldRoot=root,oldChannel=rootChannel;
         for(int i=0;i<keys;){const int id=selected[i];if(channel==0||id/128+1==channel)removeKey(id);else ++i;}
         if(channel==0)sustain.fill(false);else sustain[channel-1]=false;
-        findRoot();repeatsLeft=0;
+        findRoot();
+        // A panic on an unrelated channel must not cancel the retained root's ratchets.
+        if(channel==0||channel==oldChannel||root!=oldRoot||rootChannel!=oldChannel)repeatsLeft=0;
     }
     void clearVisual()noexcept{for(auto& x:visualSteps)x.store(0,std::memory_order_relaxed);}
 public:
