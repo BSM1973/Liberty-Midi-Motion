@@ -17,7 +17,8 @@ class MotionSeqEngine
     int repeatsLeft=0,repeatNote=0,repeatChannel=1,repeatVelocity=100,repeatGate=70,repeatRoot=-1;
     double repeatQ=0,repeatInterval=0;
     bool enabledBefore=false,prepared=false,pending=false;
-    double previousBpm=0;
+    double previousBpm=0,lastBar=std::numeric_limits<double>::quiet_NaN();
+    MotionSeqSettings activePattern;
     juce::MidiBuffer scratch;
     void release(int pos){if(playingNote>=0)scratch.addEvent(juce::MidiMessage::noteOff(playingChannel,playingNote),pos);playingNote=-1;}
     void findRoot()noexcept
@@ -31,16 +32,16 @@ class MotionSeqEngine
         findRoot();repeatsLeft=0;
     }
 public:
-    std::atomic<int> playedStep{-1},heldRoot{-1};
+    std::atomic<int> playedStep{-1},heldRoot{-1},playingSlot{-1};
     void prepare(){scratch.ensureSize(65536);pending=prepared&&enabledBefore;prepared=true;previousBpm=0;}
-    void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,const MotionSeqSettings& a,bool bypass,bool reset)
+    void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,const MotionSeqSettings& requested,bool bypass,bool reset,double barQuarter=0,double barOrigin=0)
     {
-        if(samples<=0)return;const bool enabled=a.enabled&&!bypass;
+        if(samples<=0)return;const bool enabled=requested.enabled&&!bypass;
         if(!enabled&&!enabledBefore&&!pending){cursor+=samples;return;}
         scratch.clear();
         if(enabled!=enabledBefore||reset||pending)
         {
-            release(0);clear();playedStep.store(-1);
+            release(0);clear();playedStep.store(-1);playingSlot.store(-1);lastBar=std::numeric_limits<double>::quiet_NaN();activePattern=requested;
             for(int ch=1;ch<=16;++ch){scratch.addEvent(juce::MidiMessage::allNotesOff(ch),0);scratch.addEvent(juce::MidiMessage::allSoundOff(ch),0);}
         }
         enabledBefore=enabled;pending=false;
@@ -48,16 +49,30 @@ public:
         bpm=std::clamp(bpm,20.0,400.0);sampleRate=std::max(1.0,sampleRate);
         if(playingNote>=0&&previousBpm>0&&offAt>cursor&&bpm!=previousBpm)
             offAt=cursor+std::max<std::int64_t>(1,(std::int64_t)std::llround((offAt-cursor)*previousBpm/bpm));
-        previousBpm=bpm;const double dq=1.0/(1<<a.rate),perSample=bpm/(60.0*sampleRate);
+        previousBpm=bpm;const double perSample=bpm/(60.0*sampleRate);
         if(!std::isfinite(quarter))quarter=cursor*perSample;
+        const auto barStart=[&](double q){return barQuarter>0?barOrigin+std::floor((q-barOrigin)/barQuarter+1e-9)*barQuarter:q;};
+        const auto startBar=barStart(quarter);
+        const bool changedBar=std::isfinite(lastBar)&&std::abs(startBar-lastBar)>1e-7;
+        if(!keys||barQuarter<=0||changedBar||!std::isfinite(lastBar)||activePattern.slot==requested.slot)
+        {
+            if(activePattern.slot!=requested.slot){release(0);repeatsLeft=0;playedStep.store(-1);}
+            activePattern=requested;
+        }
+        playingSlot.store(activePattern.slot,std::memory_order_relaxed);
+        auto a=activePattern;double dq=1.0/(1<<a.rate);
         auto gridQ=[&](std::int64_t g){return (g+(g%2!=0?a.swing/100.0:0.0))*dq;};
-        auto grid=(std::int64_t)std::floor(quarter/dq)-1;while(gridQ(grid)<quarter-1e-9)++grid;
+        auto gridAt=[&](double q){auto g=(std::int64_t)std::floor(q/dq)-1;while(gridQ(g)<q-1e-9)++g;return g;};
+        auto grid=gridAt(quarter);
         auto positionFor=[&](double q){return (int)std::clamp(std::ceil((q-quarter)/perSample-1e-7),0.0,(double)std::numeric_limits<int>::max());};
         auto nextPosition=[&](){return positionFor(gridQ(grid));};
-        int next=nextPosition(),pos=0;auto it=midi.begin(),end=midi.end();
+        int next=nextPosition(),pos=0;
+        const double switchQ=startBar+barQuarter;
+        int switchAt=barQuarter>0&&activePattern.slot!=requested.slot?positionFor(switchQ):samples;auto it=midi.begin(),end=midi.end();
         while(pos<samples)
         {
             const auto time=cursor+pos;if(playingNote>=0&&offAt<=time)release(pos);
+            if(pos>=switchAt&&activePattern.slot!=requested.slot){release(pos);repeatsLeft=0;activePattern=requested;a=activePattern;dq=1.0/(1<<a.rate);grid=gridAt(switchQ);next=nextPosition();switchAt=samples;playingSlot.store(a.slot,std::memory_order_relaxed);playedStep.store(-1);}
             while(it!=end&&(*it).samplePosition<=pos)
             {
                 const auto m=(*it).getMessage();++it;const int ch=m.getChannel();
@@ -101,11 +116,12 @@ public:
                 }
                 ++grid;next=nextPosition();
             }
-            int upcoming=samples;if(it!=end)upcoming=std::min(upcoming,(*it).samplePosition);upcoming=std::min(upcoming,next);
+            int upcoming=std::min(samples,switchAt);if(it!=end)upcoming=std::min(upcoming,(*it).samplePosition);upcoming=std::min(upcoming,next);
             if(repeatsLeft)upcoming=std::min(upcoming,positionFor(repeatQ));
             if(playingNote>=0)upcoming=std::min(upcoming,(int)std::clamp<std::int64_t>(offAt-cursor,0,samples));
             pos=std::max(pos+1,upcoming);
         }
+        lastBar=barStart(quarter+(samples-1)*perSample);
         heldRoot.store(root,std::memory_order_relaxed);midi.swapWith(scratch);cursor+=samples;
     }
 };

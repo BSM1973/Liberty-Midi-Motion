@@ -14,15 +14,16 @@ struct MotionSeqSettings
 {
     bool enabled=false;int rate=2,direction=0,length=16;
     std::array<MotionSeqStep,16> steps{};
+    std::array<char,64> name{};
     int swing=0,gateScale=100,velocityScale=100,transpose=0,slot=0,randomAmount=50;
-    void sanitize()noexcept{rate=std::clamp(rate,0,3);direction=std::clamp(direction,0,3);length=std::clamp((std::clamp(length,4,16)+2)/4,1,4)*4;for(auto& x:steps)x.sanitize();swing=std::clamp(swing,0,50);gateScale=std::clamp(gateScale,5,100);velocityScale=std::clamp(velocityScale,1,200);transpose=std::clamp(transpose,-12,12);slot=std::clamp(slot,0,15);randomAmount=std::clamp(randomAmount,0,100);}
+    void sanitize()noexcept{rate=std::clamp(rate,0,3);direction=std::clamp(direction,0,3);length=std::clamp((std::clamp(length,4,16)+2)/4,1,4)*4;for(auto& x:steps)x.sanitize();swing=std::clamp(swing,0,50);gateScale=std::clamp(gateScale,5,100);velocityScale=std::clamp(velocityScale,1,200);transpose=std::clamp(transpose,-12,12);slot=std::clamp(slot,0,15);randomAmount=std::clamp(randomAmount,0,100);name.back()=0;}
     unsigned pack()const noexcept{return (enabled?1u:0u)|((unsigned)rate<<1)|((unsigned)direction<<3)|((unsigned)(length/4-1)<<5)|((unsigned)slot<<7)|((unsigned)randomAmount<<11)|(1u<<18);}
     void read(unsigned v)noexcept{enabled=(v&1u)!=0;rate=(v>>1)&3u;direction=(v>>3)&3u;length=4*(((v>>5)&3u)+1);slot=(v>>7)&15u;randomAmount=(v&(1u<<18))?(int)((v>>11)&127u):50;randomAmount=std::clamp(randomAmount,0,100);}
     unsigned feelPack()const noexcept{return (unsigned)swing|((unsigned)gateScale<<6)|((unsigned)velocityScale<<13)|((unsigned)(transpose+12)<<21);}
     void readFeel(unsigned v)noexcept{swing=v&63u;gateScale=(v>>6)&127u;velocityScale=(v>>13)&255u;transpose=(int)((v>>21)&31u)-12;}
     int feel(int i)const noexcept{return i==0?swing:i==1?gateScale:i==2?velocityScale:transpose;}
     void setFeel(int i,int v)noexcept{if(i==0)swing=v;else if(i==1)gateScale=v;else if(i==2)velocityScale=v;else transpose=v;sanitize();}
-    bool operator==(const MotionSeqSettings& t)const noexcept{return pack()==t.pack()&&feelPack()==t.feelPack()&&steps==t.steps;}
+    bool operator==(const MotionSeqSettings& t)const noexcept{return pack()==t.pack()&&feelPack()==t.feelPack()&&steps==t.steps&&name==t.name;}
     bool operator!=(const MotionSeqSettings& t)const noexcept{return !(*this==t);}
 };
 

@@ -7,12 +7,12 @@
 
 inline void motionWriteSeq(juce::XmlElement& x,const MotionSeqSettings& seq)
 {
-    auto* node=x.createNewChildElement("StepSequencer");node->setAttribute("settings",(int)seq.pack());node->setAttribute("feel",(int)seq.feelPack());
+    auto* node=x.createNewChildElement("StepSequencer");node->setAttribute("settings",(int)seq.pack());node->setAttribute("feel",(int)seq.feelPack());node->setAttribute("name",juce::String::fromUTF8(seq.name.data()));
     for(int i=0;i<16;++i)node->setAttribute("s"+juce::String(i),(int)seq.steps[i].pack());
 }
 inline MotionSeqSettings motionReadSeq(const juce::XmlElement& x)
 {
-    MotionSeqSettings seq;if(auto* node=x.getChildByName("StepSequencer")){seq.read((unsigned)node->getIntAttribute("settings",(int)seq.pack()));seq.readFeel((unsigned)node->getIntAttribute("feel",(int)seq.feelPack()));for(int i=0;i<16;++i)seq.steps[i]=MotionSeqStep::decode((unsigned)node->getIntAttribute("s"+juce::String(i),(int)seq.steps[i].pack()));}seq.sanitize();return seq;
+    MotionSeqSettings seq;if(auto* node=x.getChildByName("StepSequencer")){seq.read((unsigned)node->getIntAttribute("settings",(int)seq.pack()));seq.readFeel((unsigned)node->getIntAttribute("feel",(int)seq.feelPack()));node->getStringAttribute("name").substring(0,12).copyToUTF8(seq.name.data(),seq.name.size());for(int i=0;i<16;++i)seq.steps[i]=MotionSeqStep::decode((unsigned)node->getIntAttribute("s"+juce::String(i),(int)seq.steps[i].pack()));}seq.sanitize();return seq;
 }
 inline void motionWriteSeqBank(juce::XmlElement& x,const MotionSeqBank& bank)
 {

@@ -614,6 +614,42 @@ int main(int argc,char** argv)
         do{proc->updateAudioSeq();auto data=proc->audioSeq;if(data.slot<0||data.slot>=16||data.steps!=aa[data.slot].steps||data.feelPack()!=aa[data.slot].feelPack())coherent=false;++reads;}while(!done.load()||reads<512);
         writer.join();if(!coherent)return 194;
     }
+    std::cerr<<"[NativeGeometry] SEQ all bank values and measure switching"<<std::endl;
+    {
+        auto bank=motionDefaultSeqBank();
+        for(int slot=0;slot<16;++slot)for(int i=0;i<16;++i){const int n=slot*16+i;bank[slot].steps[i]={n%2==0,-12+n%25,1+n%127,5+n%96,n%101,1+n%4};}
+        juce::String::fromUTF8(u8"\u00c9lan").copyToUTF8(bank[7].name.data(),bank[7].name.size());
+        juce::XmlElement state("Bank");motionWriteSeq(state,bank[7]);motionWriteSeqBank(state,bank);auto read=motionReadSeq(state);if(motionReadSeqBank(state,read)!=bank)return 196;
+        for(int slot=0;slot<16;++slot)for(int i=0;i<16;++i){const auto step=bank[slot].steps[i];if(!(MotionSeqStep::decode(step.pack())==step))return 197;}
+        for(int sig:MotionSyncSettings::signatures)
+        {
+            auto unit=std::make_unique<MotionSeqEngine>();unit->prepare();
+            MotionSeqSettings a;a.enabled=true;for(auto& step:a.steps){step.pitch=0;step.gate=50;}auto b=a;b.slot=1;for(auto& step:b.steps)step.pitch=7;
+            const double origin=1.5,bar=4.0*(sig/10)/(sig%10);juce::MidiBuffer ev;ev.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);
+            unit->process(ev,6000,48000,120,origin,a,false,false,bar,origin);
+            ev.clear();unit->process(ev,12000,48000,120,origin+bar-.25,b,false,false,bar,origin);
+            int before=0,after=0;for(auto event:ev)if(event.getMessage().isNoteOn()){if(event.samplePosition<6000){if(event.getMessage().getNoteNumber()!=60)return 198;++before;}else{if(event.getMessage().getNoteNumber()!=67)return 199;++after;}}
+            if(before!=1||after!=1||unit->playingSlot.load()!=1)return 200;
+        }
+    }
+    juce::String seqTiming="buffer_samples,blocks,mean_us,max_us,over_budget,note_on,note_off\n";
+    for(int buffer:{32,64,128,256,512,1024,2048})
+    {
+        auto proc=std::make_unique<MotionProcessor>();proc->prepareToPlay(48000,buffer);proc->setSync({true,12000,44,16});
+        MotionSeqSettings v;v.enabled=true;for(auto& step:v.steps){step.ratchet=4;step.gate=50;}proc->setSeq(v);
+        juce::AudioBuffer<float> audio(1,buffer);juce::MidiBuffer ev;ev.ensureSize(65536);int blocks=0,on=0,off=0,late=0;double sum=0,peak=0;bool sounding=false;
+        constexpr int duration=240000;
+        for(int t=0;t<duration;t+=buffer)
+        {
+            const int size=std::min(buffer,duration-t);audio.setSize(1,size,false,false,true);ev.clear();
+            if(t==0)for(int ch=1;ch<=16;++ch)for(int n=36;n<68;++n)ev.addEvent(juce::MidiMessage::noteOn(ch,n,(juce::uint8)100),0);
+            auto begin=juce::Time::getMillisecondCounterHiRes();proc->processBlock(audio,ev);const double us=(juce::Time::getMillisecondCounterHiRes()-begin)*1000.0;sum+=us;peak=std::max(peak,us);if(us>size*1000000.0/48000)++late;++blocks;
+            for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOn()){if(sounding)return 201;sounding=true;++on;}if(m.isNoteOff()){if(!sounding)return 202;sounding=false;++off;}}
+        }
+        if(on!=160||off!=160||sounding||proc->globalEngine.allocatedVoices()!=0)return 203;
+        seqTiming+=juce::String(buffer)+","+juce::String(blocks)+","+juce::String(sum/blocks,3)+","+juce::String(peak,3)+","+juce::String(late)+","+juce::String(on)+","+juce::String(off)+"\n";
+    }
+    if(!dir.getChildFile("seq-timing.csv").replaceWithText(seqTiming))return 204;
     std::cerr<<"[NativeGeometry] editor and presets"<<std::endl;
     auto visualProcessorStorage=std::make_unique<MotionProcessor>();auto& visualProcessor=*visualProcessorStorage;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
@@ -625,6 +661,7 @@ int main(int argc,char** argv)
         if(!headerEditor.qualifyArpDynamics(workflowReport)){std::cerr<<workflowReport.toStdString();return 115;}
         if(!headerEditor.qualifyArpPatternWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 121;}
         if(!headerEditor.qualifyAdvancedPattern(workflowReport)){std::cerr<<workflowReport.toStdString();return 134;}
+        if(!headerEditor.qualifySeqNamedWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 205;}
         if(!headerEditor.qualifySeqBankWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 195;}
         if(!headerEditor.qualifySeqWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 174;}
         if(!headerEditor.qualifyWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 14;}
