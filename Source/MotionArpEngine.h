@@ -84,7 +84,17 @@ class MotionArpEngine
         if(pulse>0)
         {
             if(repeatGrid!=grid)return;
-            for(int i=0;i<repeatCount;++i)emit(repeated[i],pos);
+            // A ratchet must never retrigger a source key released since the main pulse.
+            // Retain pedal/hold/latch-selected keys, including octave-transposed candidates.
+            int keep=0;
+            for(int i=0;i<repeatCount;++i)
+            {
+                const auto c=repeated[i];
+                const int source=c.note-c.oct*12;
+                if(source>=0&&source<128&&held[(c.ch-1)*128+source].selected)
+                {repeated[keep++]=c;emit(c,pos);}
+            }
+            repeatCount=keep;
             offAt=t+std::max<std::int64_t>(1,(std::int64_t)std::llround(stepSamples*a.gate*repeatGate/10000.0));
             return;
         }
