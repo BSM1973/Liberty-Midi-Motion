@@ -107,6 +107,21 @@ public:
 class MotionLook final : public juce::LookAndFeel_V4
 {
 public:
+    void drawButtonBackground(juce::Graphics& g,juce::Button& button,const juce::Colour& colour,bool hover,bool down) override
+    {
+        const auto r=button.getLocalBounds().toFloat().reduced(.6f);
+        const bool active=button.getToggleState();
+        auto top=colour.interpolatedWith(juce::Colour(0xff34414d),.22f);
+        auto bottom=colour.darker(.48f);
+        if(hover)top=top.brighter(.12f);
+        if(down)top=bottom;
+        if(!button.isEnabled()){top=top.darker(.35f);bottom=bottom.darker(.25f);}
+        g.setGradientFill(juce::ColourGradient(top,0,r.getY(),bottom,0,r.getBottom(),false));
+        g.fillRoundedRectangle(r,4);
+        g.setColour(juce::Colour(active?0xff32c5d5:0xff34414d));
+        g.drawRoundedRectangle(r,4,1);
+        if(active){g.setColour(juce::Colour(0xff32c5d5).withAlpha(.65f));g.fillRoundedRectangle(r.getX()+r.getWidth()*.18f,r.getBottom()-3,r.getWidth()*.64f,2,1);}
+    }
     void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float start,float end,juce::Slider& slider) override
     {
         const float r=juce::jmax(2.0f,(float)juce::jmin(w,h)*.43f);
@@ -115,6 +130,7 @@ public:
         g.setColour(juce::Colour(0xff080e14));g.fillEllipse(face.expanded(2));
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff65717b),cx,cy-r,juce::Colour(0xff17212b),cx,cy+r,false));
         g.fillEllipse(face.reduced(4));
+        for(int i=0;i<36;++i){const float a=juce::MathConstants<float>::twoPi*i/36.0f;g.setColour(juce::Colour(0xff080e14).withAlpha(.7f));g.drawLine(cx+std::sin(a)*(r-3),cy-std::cos(a)*(r-3),cx+std::sin(a)*(r-6),cy-std::cos(a)*(r-6),1);}
         g.setColour(juce::Colour(0xff34414d));g.drawEllipse(face.reduced(4),1);
         const auto accent=slider.findColour(juce::Slider::rotarySliderFillColourId);
         juce::Path arc;arc.addCentredArc(cx,cy,r,r,0,start,start+(end-start)*pos,true);
@@ -153,6 +169,7 @@ public:
         language.onChange = [this] { p.french.store(language.getSelectedId() != 2); refreshLanguage(); };
         addAndMakeVisible(language);
         keyboard.setAvailableRange(36, 96);
+        keyboard.setOctaveForMiddleC(4);
         keyboard.setMidiChannel(p.channel.load());
         keyboard.setColour(juce::MidiKeyboardComponent::keyDownOverlayColourId, juce::Colour(0xff32c5d5));
         keyboard.setWantsKeyboardFocus(false);
@@ -176,7 +193,7 @@ public:
         channelBox.setSelectedId(p.channel.load(),juce::dontSendNotification);
         channelBox.onChange = [this] {
             remember();p.keys.reset(); p.panicRequested.store(true);
-            p.channel.store(channelBox.getSelectedId()); keyboard.setMidiChannel(p.channel.load());
+            p.channel.store(channelBox.getSelectedId()); keyboard.setMidiChannel(p.channel.load());p.performance.dirty.fetch_or(15u);
         };
         addAndMakeVisible(channelBox);
         panic.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff42252d));
@@ -277,7 +294,7 @@ public:
     void resized() override
     {
         auto r=getLocalBounds().reduced(12);
-        r.removeFromTop(65);
+        r.removeFromTop(headerHeight()+5);
         auto h=headerBounds().reduced(6);
         h.removeFromLeft(h.getWidth()/4); h.removeFromBottom(15);
         std::array<juce::Component*,13> controls{&prev,&preset,&next,&browserButton,&undo,&redo,&compareA,&compareB,&bypass,&learn,&clearLearn,&language,&scale};
@@ -289,7 +306,7 @@ public:
             controls[(size_t)i]->setBounds(h.removeFromLeft(w).reduced(1,2));
             total-=weights[i];
         }
-        auto nav=r.removeFromTop(42); const int w=nav.getWidth()/7;
+        auto nav=r.removeFromTop(navHeight()); const int w=nav.getWidth()/7;
         for(auto& b:tabs) b.setBounds(nav.removeFromLeft(w).reduced(3));
         auto foot = footerBounds().reduced(9); foot.removeFromBottom(19);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
@@ -305,16 +322,25 @@ public:
         auto keyArea = foot.reduced(5,2);
         keyboard.setBounds(keyArea);
         keyboard.setKeyWidth((float)keyArea.getWidth()/36.0f);
-        auto body=getLocalBounds().reduced(12);body.removeFromTop(115);body.removeFromBottom(136);browser.setBounds(body);
+        auto body=getLocalBounds().reduced(12);body.removeFromTop(headerHeight()+navHeight()+13);body.removeFromBottom(footerHeight()+8);browser.setBounds(body);
     }
     void paint(juce::Graphics& g) override
     {
         g.fillAll(juce::Colour(0xff0a1017));
         auto r=getLocalBounds().reduced(12);
-        auto header=r.removeFromTop(60);
+        auto header=r.removeFromTop(headerHeight());
         panel(g,header);
         auto top=header.reduced(6);
         auto brand=top.removeFromLeft(top.getWidth()/4).reduced(4,0);
+        auto logo=brand.removeFromLeft(juce::jmin(44,brand.getWidth()/5)).reduced(2,0);
+        const float side=(float)juce::jmin(logo.getWidth(),logo.getHeight())-2;
+        juce::Rectangle<float> disk(logo.getCentreX()-side/2,logo.getCentreY()-side/2,side,side);
+        g.setColour(juce::Colour(0xff080e14));g.fillEllipse(disk);
+        g.setColour(juce::Colour(0xffb7a16e));g.drawEllipse(disk,1.3f);
+        g.setColour(juce::Colour(0xff32c5d5));
+        for(int i=0;i<3;++i){const float bar=side*(.18f+.13f*i);g.fillRoundedRectangle(disk.getX()+side*(.24f+i*.17f),disk.getBottom()-side*.23f-bar,side*.1f,bar,1);}
+        g.drawLine(disk.getX()+side*.19f,disk.getBottom()-side*.20f,disk.getRight()-side*.16f,disk.getBottom()-side*.20f,1.2f);
+        brand.removeFromLeft(3);
         g.setColour(juce::Colour(0xffb7a16e)); g.setFont(10.0f);
         g.drawFittedText("LIBERTY MUSIC SOFTWARE",brand.removeFromTop(13),juce::Justification::centredLeft,1);
         g.setColour(juce::Colour(0xffeffcfd)); g.setFont(22.0f);
@@ -338,15 +364,15 @@ public:
         g.setColour(juce::Colour(0xff69e4e8));
         g.drawFittedText(learn.getToggleState()?(target>=0?tr(u8"ATTENTE CC MIDI","WAITING FOR MIDI CC"):tr("CHOISIR UNE MACRO","SELECT A MACRO")):
             (p.performance.bypass.load()?tr("MACROS BYPASS","MACROS BYPASSED"):tr("MACROS CC 20-23","MACROS CC 20-23")),info,juce::Justification::centredRight,1);
-        r.removeFromTop(55);
-        auto footer=r.removeFromBottom(128); panel(g,footer);
+        r.removeFromTop(navHeight()+13);
+        auto footer=r.removeFromBottom(footerHeight()); panel(g,footer);
         auto foot=footer.reduced(9);
         auto status=foot.removeFromBottom(19);
         g.setColour(juce::Colour(0xff69e4e8)); g.setFont(11.0f);
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.4",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.5",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -394,7 +420,7 @@ private:
     {
         displayedFrench = p.french.load();
         browser.setLanguage(displayedFrench);
-        browserButton.setButtonText("LIB");browserButton.setTooltip(tr("Bibliotheque de presets","Preset library"));
+        browserButton.setButtonText("LIB");browserButton.setTooltip(tr(u8"Biblioth\u00e8que de presets","Preset library"));
         panic.setButtonText(tr("PANIQUE","PANIC"));
         learn.setButtonText("MIDI LEARN");
         clearLearn.setButtonText(tr("EFF.","CLR"));
@@ -406,7 +432,7 @@ private:
         undo.setButtonText(juce::String::fromUTF8(u8"\u21b6"));
         redo.setButtonText(juce::String::fromUTF8(u8"\u21b7"));
         undo.setTooltip(tr("Annuler les macros","Undo macros"));
-        redo.setTooltip(tr("Retablir les macros","Redo macros"));
+        redo.setTooltip(tr(u8"R\u00e9tablir","Redo"));
         compareA.setButtonText("A"); compareB.setButtonText("B");
         preset.setTextWhenNothingSelected(tr(u8"Personnalis\u00e9","Custom"));
         language.setSelectedId(displayedFrench ? 1 : 2, juce::dontSendNotification);
@@ -421,7 +447,7 @@ private:
     {
         if(!e.mods.isPopupMenu())return;
         for(int i=0;i<4;++i)if(e.originalComponent==&macros[(size_t)i]){
-            juce::PopupMenu menu;menu.addItem(1,tr("Apprendre / reassigner CC","Learn / reassign CC"),!p.performance.bypass.load());menu.addItem(2,tr("Effacer cette assignation","Clear this assignment"),p.performance.routes[i].load()>=0);
+            juce::PopupMenu menu;menu.addItem(1,tr(u8"Apprendre / r\u00e9assigner CC","Learn / reassign CC"),!p.performance.bypass.load());menu.addItem(2,tr("Effacer cette assignation","Clear this assignment"),p.performance.routes[i].load()>=0);
             juce::Component::SafePointer<MotionEditor> safe(this);
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&macros[(size_t)i]),[safe,i](int result){if(safe==nullptr)return;if(result==1&&!safe->p.performance.bypass.load()){safe->remember();safe->learn.setToggleState(true,juce::dontSendNotification);safe->p.performance.learnTarget.store(i);}else if(result==2){safe->remember();safe->p.performance.routes[i].store(-1);safe->p.performance.learnTarget.store(-1);safe->learn.setToggleState(false,juce::dontSendNotification);}});break;
         }
@@ -481,8 +507,11 @@ private:
         }
         setSize(w,h);
     }
-    juce::Rectangle<int> headerBounds() const { return getLocalBounds().reduced(12).removeFromTop(60); }
-    juce::Rectangle<int> footerBounds() const { return getLocalBounds().reduced(12).removeFromBottom(128); }
+    int headerHeight() const {return juce::jlimit(60,90,getHeight()*60/750);}
+    int navHeight() const {return juce::jlimit(42,63,getHeight()*42/750);}
+    int footerHeight() const {return juce::jlimit(128,192,getHeight()*128/750);}
+    juce::Rectangle<int> headerBounds() const { return getLocalBounds().reduced(12).removeFromTop(headerHeight()); }
+    juce::Rectangle<int> footerBounds() const { return getLocalBounds().reduced(12).removeFromBottom(footerHeight()); }
     void timerCallback() override
     {
         if (displayedFrench != p.french.load()) refreshLanguage();

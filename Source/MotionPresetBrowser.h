@@ -32,7 +32,7 @@ public:
         search.onTextChange=[this]{refresh();};
         list.setModel(this); list.setRowHeight(26);
         list.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff080e14));
-        detail.setJustificationType(juce::Justification::topLeft);
+        detail.setJustificationType(juce::Justification::topLeft);detail.setInterceptsMouseClicks(false,false);
         detail.setColour(juce::Label::textColourId,juce::Colour(0xffeffcfd));
         loadButton.onClick=[this]{loadSelection();};
         favorite.onClick=[this]{
@@ -78,8 +78,10 @@ public:
     {
         french=fr;
         categories.repaint();
-        filter.changeItemText(1,tr("Tous","All"));filter.changeItemText(2,tr("Favoris","Favorites"));
-        filter.changeItemText(3,tr("Utilisateur","User"));
+        const int chosen=juce::jmax(1,filter.getSelectedId());
+        filter.clear(juce::dontSendNotification);
+        filter.addItem(tr("Tous","All"),1);filter.addItem(tr("Favoris","Favorites"),2);filter.addItem(tr("Utilisateur","User"),3);
+        filter.setSelectedId(chosen,juce::dontSendNotification);
         search.setTextToShowWhenEmpty(tr("Rechercher un preset","Search presets"),juce::Colours::grey);
         name.setTextToShowWhenEmpty(tr("Nom du preset","Preset name"),juce::Colours::grey);
         loadButton.setButtonText(tr("CHARGER","LOAD"));save.setButtonText(tr("ENREGISTRER","SAVE"));
@@ -100,7 +102,7 @@ public:
         auto right=r.removeFromRight(r.getWidth()*33/100).reduced(3);
         auto buttons=right.removeFromBottom(32);
         favorite.setBounds(buttons.removeFromRight(75).reduced(2));loadButton.setBounds(buttons.reduced(2));
-        detail.setBounds(right.reduced(5));
+        right.removeFromTop(20);detail.setBounds(right.reduced(5));
         r=r.reduced(3);r.removeFromTop(20);list.setBounds(r);
     }
     void paint(juce::Graphics& g) override
@@ -115,6 +117,30 @@ public:
         auto n=heading.removeFromLeft(heading.getWidth()*65/100);
         g.drawFittedText(tr("NOM","NAME"),n.reduced(6,0),juce::Justification::centredLeft,1);
         g.drawFittedText(tr(u8"CAT\u00c9GORIE","CATEGORY"),heading,juce::Justification::centredLeft,1);
+        auto area=detail.getBounds();
+        g.drawFittedText(tr(u8"D\u00c9TAILS DU PRESET","PRESET DETAILS"),area.translated(0,-20).withHeight(20),juce::Justification::centredLeft,1);
+        g.setColour(juce::Colour(0xff080e14));g.fillRoundedRectangle(area.toFloat(),5);
+        auto* e=selected();
+        if(e)
+        {
+            area=area.reduced(8);
+            g.setColour(juce::Colour(0xffeffcfd));g.setFont(19.0f);
+            g.drawFittedText(e->name,area.removeFromTop(25),juce::Justification::centredLeft,1);
+            g.setColour(juce::Colour(0xffb7a16e));g.setFont(12.0f);
+            g.drawFittedText(categoryLabel(e->category),area.removeFromTop(17),juce::Justification::centredLeft,1);
+            const int rowHeight=juce::jlimit(12,30,(area.getHeight()-20)/5);
+            for(int i=0;i<4;++i)
+            {
+                auto row=area.removeFromTop(rowHeight).reduced(0,2);
+                g.setColour(juce::Colour(0xffeffcfd));g.setFont(11.0f);
+                g.drawFittedText("CC "+juce::String(20+i),row.removeFromLeft(40),juce::Justification::centredLeft,1);
+                g.drawFittedText(juce::String(e->state.values[i]),row.removeFromRight(27),juce::Justification::centredRight,1);
+                auto bar=row.reduced(3,juce::jmax(1,row.getHeight()/4));
+                g.setColour(juce::Colour(0xff202c38));g.fillRoundedRectangle(bar.toFloat(),2);
+                g.setColour(juce::Colour(0xff32c5d5));g.fillRoundedRectangle(bar.withWidth(bar.getWidth()*e->state.values[i]/127).toFloat(),2);
+            }
+            g.setColour(juce::Colour(0xffb7a16e));g.drawFittedText("CH "+juce::String(e->state.channel)+(e->state.bypass?" | BYPASS":""),area.removeFromTop(rowHeight),juce::Justification::centredLeft,1);
+        }
     }
 private:
     juce::String tr(const char* fr,const char* en) const {return juce::String::fromUTF8(french?fr:en);}
@@ -183,7 +209,7 @@ private:
         if(e){v=e->name+"\n"+categoryLabel(e->category)+"\n\n"+tr("Macros MIDI","MIDI macros")+"\n";
             for(int i=0;i<4;++i)v+="CC "+juce::String(20+i)+" : "+juce::String(e->state.values[i])+"\n";
             v+="\nCH "+juce::String(e->state.channel);}
-        detail.setText(v,juce::dontSendNotification);
+        detail.setText({},juce::dontSendNotification);repaint();
     }
     void loadSelection(){if(auto* e=selected())if(load)load((int)(e-entries.data()));}
     static const char* categoryKey(int i)
@@ -209,7 +235,7 @@ private:
             int n=0;for(const auto& e:owner.entries)if(row==0||e.category==key)++n;
             g.fillAll(juce::Colour(selectedRow?0xff14545e:0xff080e14));
             if(selectedRow){g.setColour(juce::Colour(0xff32c5d5));g.fillRect(0,0,2,h);}
-            g.setFont(12.0f);g.setColour(juce::Colour(0xffeffcfd));
+            g.setFont(juce::jlimit(10.0f,14.0f,h*.58f));g.setColour(juce::Colour(0xffeffcfd));
             g.drawFittedText(owner.categoryLabel(key),5,0,w-32,h,juce::Justification::centredLeft,1);
             g.setColour(juce::Colour(0xff81919f));
             g.drawFittedText(juce::String(n),w-27,0,22,h,juce::Justification::centredRight,1);
