@@ -1,0 +1,22 @@
+name: QA SEQ Partition
+on:
+  push:
+    branches: [qa/v0411-seq-partition]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            arch: '-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0'
+          - os: windows-2022
+            arch: '-A x64'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.arch }}
+      - run: cmake --build build --config Release --target MotionSeqPartitionQA --parallel 2
+      - run: ctest --test-dir build -C Release -R "^SeqPartitionMatrix$" --verbose
