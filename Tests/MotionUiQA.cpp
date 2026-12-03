@@ -1,6 +1,7 @@
 #include "../Source/Plugin.cpp"
 #include <iostream>
 #include <memory>
+#include <thread>
 int main(int argc,char** argv)
 {
     std::cerr<<"[NativeGeometry] start / GUI initialization"<<std::endl;
@@ -405,6 +406,49 @@ int main(int argc,char** argv)
         juce::MemoryBlock state;proc->getStateInformation(state);auto restored=std::make_unique<MotionProcessor>();restored->setStateInformation(state.getData(),(int)state.getSize());
         if(!(restored->arpSettings()==a)||restored->arpBank()!=proc->arpBank())return 119;
         for(int slot=0;slot<16;++slot)for(int len:{8,16,24,32}){auto p=MotionArpPattern::factory(slot);p.length=len;p.sanitize();if(p.length!=len)return 120;}
+    }
+    std::cerr<<"[NativeGeometry] transactional ARP publication"<<std::endl;
+    {
+        auto proc=std::make_unique<MotionProcessor>();MotionArpSettings first,second;first.pattern=0;second.pattern=1;
+        auto bankA=motionDefaultArpBank(),bankB=bankA;for(int i=0;i<32;++i){bankA[0].setDetail(i,13,72,35);bankB[1].setDetail(i,87,145,85);}
+        proc->setArpConfiguration(first,bankA);proc->updateAudioArp();
+        std::atomic<bool> begin{false},finished{false};
+        std::thread writer([&]{while(!begin.load())std::this_thread::yield();for(int i=0;i<512;++i){if(i%2)proc->setArpConfiguration(first,bankA);else proc->setArpConfiguration(second,bankB);}finished.store(true);});
+        begin.store(true);bool valid=true;unsigned reads=0;
+        do
+        {
+            proc->updateAudioArp();const bool isA=proc->audioArp.pattern==0;
+            const auto& pattern=proc->audioPattern;
+            for(int i=0;i<32;++i)if(pattern.probability(i)!=(isA?13:87)||pattern.velocity(i)!=(isA?72:145)||pattern.gate(i)!=(isA?35:85))valid=false;
+            ++reads;
+        }while(!finished.load()||reads<512);
+        writer.join();if(!valid)return 139;
+        MotionArpSettings saved;MotionArpBank snapshot;proc->readArpConfiguration(saved,snapshot);if(!(saved==first)||snapshot!=bankA)return 140;
+        // Hold one input chord through a full preset-style ARP bank change.
+        proc->prepareToPlay(48000,6000);proc->setSync({true,12000,44,16});
+        first.enabled=true;first.gate=50;second=first;second.pattern=1;
+        auto neutral=motionDefaultArpBank();auto muted=neutral;for(int i=0;i<32;++i)muted[1].setDetail(i,0,100,100);
+        proc->setArpConfiguration(first,neutral);juce::AudioBuffer<float> audio(1,6000);juce::MidiBuffer events;
+        events.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);proc->processBlock(audio,events);
+        proc->setArpConfiguration(second,muted);
+        for(int i=1;i<=16;++i){events.clear();proc->processBlock(audio,events);int notes=0;for(auto event:events)if(event.getMessage().isNoteOn())++notes;if(notes!=(i<16?1:0)||proc->arpEngine.playingPattern.load()!=(i<16?0:1))return 141;}
+    }
+    {
+        auto unit=std::make_unique<MotionGlobalEngine>();unit->prepare(32);juce::MidiBuffer events;
+        for(int ch=1;ch<=16;++ch)for(int note=36;note<68;++note)events.addEvent(juce::MidiMessage::noteOn(ch,note,(juce::uint8)91),3);
+        unit->process(events,32,48000,120,0,{0,100,100,0},false);
+        if(unit->allocatedVoices()!=512||events.getNumEvents()!=512)return 142;
+        for(auto event:events)if(event.samplePosition!=3||event.getMessage().getVelocity()!=91)return 143;
+        events.clear();for(int ch=1;ch<=16;++ch)for(int note=36;note<68;++note)events.addEvent(juce::MidiMessage::noteOn(ch,note,(juce::uint8)0),7);
+        unit->process(events,32,48000,120,0,{0,100,100,0},false);
+        if(unit->allocatedVoices()!=0||events.getNumEvents()!=512)return 144;
+        for(auto event:events)if(event.samplePosition!=7||(event.getMessage().getRawData()[0]&0xf0)!=0x90)return 145;
+        // Host measure origin 1.5 quarter notes; next measure begins at 5.5.
+        auto arp=std::make_unique<MotionArpEngine>();arp->prepare();MotionArpSettings a{true,4,1,0,50};MotionArpPattern p;
+        events.clear();events.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);arp->process(events,6000,48000,120,1.5,a,false,false,p,4,1.5);
+        a.pattern=1;for(int i=0;i<32;++i)p.setDetail(i,0,100,100);
+        events.clear();arp->process(events,6000,48000,120,4,a,false,false,p,4,1.5);if(arp->playingPattern.load()!=0)return 146;
+        events.clear();arp->process(events,6000,48000,120,5.5,a,false,false,p,4,5.5);if(arp->playingPattern.load()!=1)return 147;
     }
     std::cerr<<"[NativeGeometry] precise pattern qualification"<<std::endl;
     {

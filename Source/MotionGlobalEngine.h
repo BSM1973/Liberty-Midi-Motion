@@ -3,6 +3,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <limits>
 #include <cmath>
+#include <bitset>
 
 // Bounded causal note scheduler. Only the audio thread touches these voices.
 class MotionGlobalEngine
@@ -46,7 +47,7 @@ class MotionGlobalEngine
     }
     void clearChannel(int ch) noexcept
     {
-        for(auto& v:voices)if(v.used&&v.channel==ch)freeVoice(v);
+        if(freeCount!=512)for(auto& v:voices)if(v.used&&v.channel==ch)freeVoice(v);
         for(int n=0;n<128;++n){const int k=(ch-1)*128+n;sounding[k]=nullptr;inputHead[k]=nullptr;inputTail[k]=nullptr;}
         deadlineDirty=true;
     }
@@ -69,6 +70,45 @@ class MotionGlobalEngine
         scratch.addEvent(msg,pos);v.released=true;
         auto& current=sounding[(v.channel-1)*128+v.output];if(current==&v)current=nullptr;
         if(v.inputReleased)freeVoice(v);
+    }
+    // Only identity bursts with no pending events or collisions. Keep original
+    // MIDI bytes and positions, while updating exactly the same voice index.
+    bool identityBurst(juce::MidiBuffer& midi,int samples,Time base)
+    {
+        if(freeCount==512){nextDue=never;deadlineDirty=false;}
+        if(deadlineDirty||nextDue!=never||!scratch.isEmpty())return false;
+        std::bitset<2048> seen;int kind=0,count=0;
+        for(auto event:midi)
+        {
+            const auto m=event.getMessage();
+            if(event.samplePosition<0||event.samplePosition>=samples)return false;
+            const int ch=m.getChannel();
+            if(m.isAllNotesOff()||m.isAllSoundOff())
+            {if(kind||freeCount!=512||sustain[ch-1])return false;continue;}
+            if(m.isController()&&(m.getControllerNumber()==64||m.getControllerNumber()==121))return false;
+            if(!m.isNoteOnOrOff())continue;
+            const int current=m.isNoteOn()?1:2,key=(ch-1)*128+m.getNoteNumber();
+            if((kind&&kind!=current)||seen.test(key))return false;
+            kind=current;seen.set(key);++count;
+            if(kind==1){if(inputHead[key]||sounding[key]||count>freeCount)return false;}
+            else
+            {
+                auto* v=inputHead[key];
+                if(!v||v->inputNext||!v->started||v->released||v->inputReleased||v->output!=v->input||v->delay||v->off!=never||sounding[key]!=v)return false;
+            }
+        }
+        if(!kind)return false;
+        for(auto event:midi)
+        {
+            const auto m=event.getMessage();if(!m.isNoteOnOrOff())continue;
+            const int ch=m.getChannel(),note=m.getNoteNumber(),key=(ch-1)*128+note;
+            if(kind==1)
+            {
+                auto* v=allocateVoice();*v=Voice{};v->used=true;v->started=true;v->channel=ch;v->input=v->output=note;v->velocity=m.getVelocity();v->on=base+event.samplePosition;v->serial=serial++;enqueueInput(*v);sounding[key]=v;
+            }
+            else {auto* v=dequeueInput(key);sounding[key]=nullptr;freeVoice(*v);}
+        }
+        return true;
     }
     void emitDue(Time limit,bool inclusive,Time base)
     {
@@ -132,6 +172,7 @@ public:
             for(int ch=1;ch<=16;++ch){clearChannel(ch);if(sustain[ch-1])scratch.addEvent(juce::MidiMessage::controllerEvent(ch,64,0),0);sustain[ch-1]=false;scratch.addEvent(juce::MidiMessage::allNotesOff(ch),0);scratch.addEvent(juce::MidiMessage::allSoundOff(ch),0);}
             flushOnStart=false;
         }
+        if(transpose==0&&velocity==100&&gate==100&&swing==0&&!discontinuity&&identityBurst(midi,samples,base)){cursor+=samples;return;}
         for(const auto e:midi)
         {
             const auto m=e.getMessage();const int pos=std::clamp(e.samplePosition,0,samples-1);const Time t=base+pos;
