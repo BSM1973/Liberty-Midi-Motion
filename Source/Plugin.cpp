@@ -165,6 +165,7 @@ public:
             state.setAttribute("global"+juce::String(i),performance.globalValues[i].load());
             state.setAttribute("globalRoute"+juce::String(i),performance.globalRoutes[i].load());
             state.setAttribute("macroMap"+juce::String(i),performance.maps[i].load());
+            state.setAttribute("matrix"+juce::String(i),performance.matrix[i].load());
         }
         copyXmlToBinary(state, b);
     }
@@ -189,7 +190,7 @@ public:
                     const auto gr=state->getIntAttribute("globalRoute"+juce::String(i),-1);performance.globalRoutes[i].store(gr>=0&&gr<2048&&gr%128<=119?gr:-1);
                 }
                 for(int i=0;i<4;++i){auto r=performance.globalRoutes[i].load();if(r>=0){for(int j=0;j<4;++j)if(performance.routes[j].load()==r)performance.globalRoutes[i].store(-1);for(int j=0;j<i;++j)if(performance.globalRoutes[j].load()==r)performance.globalRoutes[i].store(-1);}}
-                PerformanceState::Values mapping{};for(int i=0;i<4;++i)mapping[i]=state->getIntAttribute("macroMap"+juce::String(i),PerformanceState::defaultMap);performance.applyMaps(mapping);
+                PerformanceState::Values mapping{};for(int i=0;i<4;++i)mapping[i]=state->getIntAttribute("macroMap"+juce::String(i),PerformanceState::defaultMap);performance.applyMaps(mapping);PerformanceState::Matrix matrix{};for(int i=0;i<4;++i)matrix[i]=state->getIntAttribute("matrix"+juce::String(i),0);performance.applyMatrix(matrix);
                 panicRequested.store(true);
             }
     }
@@ -533,9 +534,15 @@ public:
         const auto initial=snapshot();
         setMapping(0,1,0,127);centralMacros[0].setValue(127,juce::dontSendNotification);centralMacros[0].onValueChange();timerCallback();
         if(p.performance.effectiveGlobals()[0]!=24||macros[0].getValue()!=127){report+="Central macro routing";return false;}
-        handleMapping(0,400);if(p.performance.effectiveGlobals()[0]!=-24){report+="Reverse range";return false;}
+        handleMapping(0,1002);if(p.performance.effectiveGlobals()[0]!=-24){report+="Reverse range";return false;}
         historyStep(undoHistory,redoHistory);if(p.performance.effectiveGlobals()[0]!=24){report+="Routing undo";return false;}
         historyStep(redoHistory,undoHistory);if(p.performance.effectiveGlobals()[0]!=-24){report+="Routing redo";return false;}
+        handleMapping(0,1512);handleMapping(0,1512+273);
+        if(p.performance.owner(0)!=0||p.performance.owner(1)!=0||p.performance.effectiveGlobals()[1]!=200){report+="Multi destination";return false;}
+        handleMapping(0,1512+144+64);
+        if(p.performance.effectiveGlobals()[1]!=101){report+="Precise endpoint";return false;}
+        handleMapping(0,1512+1);
+        if(p.performance.owner(1)!=-1||p.performance.owner(0)!=0){report+="Independent removal";return false;}
         apply(initial);undoHistory.clear();redoHistory.clear();timerCallback();return true;
     }
     bool qualifyWorkflow(juce::String& report)
@@ -811,7 +818,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.5",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.6",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -882,13 +889,24 @@ private:
         const char* en[]={"","TRANSPOSE","VELOCITY","GATE","SWING"};
         return d>=1&&d<=4?tr(fr[d],en[d]):juce::String("-");
     }
+    juce::String curveName(int c) const
+    {
+        return c==1?tr("Exponentielle","Exponential"):c==2?tr("Logarithmique","Logarithmic"):tr(u8"Lin\u00e9aire","Linear");
+    }
     void refreshMaps()
     {
+        const auto effective=p.performance.effectiveGlobals();
         for(int i=0;i<4;++i)
         {
-            const int map=p.performance.maps[i].load(),d=PerformanceState::destination(map);
-            auto& b=mapButtons[(size_t)i];b.setButtonText(destinationName(i,d,true));
-            b.setTooltip(tr("Destination et plage : ","Destination and range: ")+destinationName(i,d)+" | "+juce::String((PerformanceState::minimum(map)*100+63)/127)+"% - "+juce::String((PerformanceState::maximum(map)*100+63)/127)+"% | CC "+juce::String(20+i));
+            juce::String info="CC "+juce::String(20+i);int count=0,last=0;
+            for(int d=0;d<4;++d)
+            {
+                const int r=p.performance.routeAt(d);if(PerformanceState::source(r)!=i)continue;
+                ++count;last=d+1;
+                info+=" | "+destinationName(i,d+1)+": "+juce::String(effective[d])+(d==0?" st":"%")+" ["+juce::String(PerformanceState::minimum(r))+"/127 - "+juce::String(PerformanceState::maximum(r))+"/127, "+curveName(PerformanceState::curve(r))+"]";
+            }
+            auto& btn=mapButtons[(size_t)i];
+            btn.setButtonText(count>1?juce::String(count)+tr(" DEST."," DEST."):destinationName(i,last,true));btn.setTooltip(info);
         }
     }
     void setMapping(int i,int d,int lo,int hi)
@@ -897,33 +915,51 @@ private:
     }
     void showMappingMenu(int i,juce::Component* anchor)
     {
-        auto menu=macroMenu(i);
-        const int old=p.performance.maps[i].load(),d=PerformanceState::destination(old);
-        juce::PopupMenu destinations,low,high;
-        for(int j=0;j<=4;++j)destinations.addItem(100+j,destinationName(i,j),true,j==d);
-        const int choices[]={0,32,64,95,127};
-        for(int j=0;j<5;++j)
+        auto menu=macroMenu(i);menu.addSeparator();
+        for(int d=0;d<4;++d)
         {
-            auto label=juce::String((choices[j]*100+63)/127)+"%";
-            low.addItem(200+j,label,d!=0,PerformanceState::minimum(old)==choices[j]);
-            high.addItem(300+j,label,d!=0,PerformanceState::maximum(old)==choices[j]);
+            const int r=p.performance.routeAt(d);const bool assigned=PerformanceState::source(r)==i;
+            const int base=1000+d*512;
+            juce::PopupMenu sub,low,high,curves;
+            sub.addItem(base,tr("Assigner","Assign"),!assigned);
+            sub.addItem(base+1,tr("Retirer","Remove"),assigned);
+            sub.addItem(base+2,tr("Inverser la plage","Invert range"),assigned);
+            for(int group=0;group<8;++group)
+            {
+                juce::PopupMenu l,h;
+                for(int v=group*16;v<group*16+16;++v)
+                {
+                    const auto label=juce::String(v)+"/127 ("+juce::String(v*100.0/127,1)+"%)";
+                    l.addItem(base+16+v,label,true,PerformanceState::minimum(r)==v);
+                    h.addItem(base+144+v,label,true,PerformanceState::maximum(r)==v);
+                }
+                const auto groupLabel=juce::String(group*16)+" - "+juce::String(group*16+15);
+                low.addSubMenu(groupLabel,l);high.addSubMenu(groupLabel,h);
+            }
+            for(int c=0;c<3;++c)curves.addItem(base+272+c,curveName(c),true,PerformanceState::curve(r)==c);
+            sub.addSubMenu("Minimum",low,assigned);sub.addSubMenu("Maximum",high,assigned);
+            sub.addSubMenu(tr("Courbe","Curve"),curves,assigned);
+            menu.addSubMenu(destinationName(i,d+1),sub,true);
         }
-        menu.addSeparator();menu.addSubMenu(tr("Destination","Destination"),destinations);
-        menu.addSubMenu(tr("Minimum","Minimum"),low,d!=0);
-        menu.addSubMenu(tr("Maximum","Maximum"),high,d!=0);
-        menu.addItem(400,tr("Inverser la plage","Invert range"),d!=0);
         juce::Component::SafePointer<MotionEditor> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor),[safe,i](int result){if(safe!=nullptr)safe->handleMapping(i,result);});
     }
     void handleMapping(int i,int result)
     {
-        const int m=p.performance.maps[i].load(),d=PerformanceState::destination(m),lo=PerformanceState::minimum(m),hi=PerformanceState::maximum(m);
-        const int choices[]={0,32,64,95,127};
-        if(result>=100&&result<=104)setMapping(i,result-100,lo,hi);
-        else if(result>=200&&result<=204&&d>0)setMapping(i,d,choices[result-200],hi);
-        else if(result>=300&&result<=304&&d>0)setMapping(i,d,lo,choices[result-300]);
-        else if(result==400&&d>0)setMapping(i,d,hi,lo);
-        else handleMacroMenu(i,result);
+        if(result<1000||result>=3048){handleMacroMenu(i,result);return;}
+        const int d=(result-1000)/512,action=(result-1000)%512;
+        const int r=p.performance.routeAt(d);
+        if(action!=0&&PerformanceState::source(r)!=i)return;
+        int lo=PerformanceState::minimum(r),hi=PerformanceState::maximum(r),c=PerformanceState::curve(r);
+        if(action==0){lo=0;hi=127;c=0;}
+        else if(action==2)std::swap(lo,hi);
+        else if(action>=16&&action<144)lo=action-16;
+        else if(action>=144&&action<272)hi=action-144;
+        else if(action>=272&&action<=274)c=action-272;
+        else if(action!=1)return;
+        remember();
+        if(action==1)p.performance.removeDestination(i,d);else p.performance.setDestination(i,d,lo,hi,c);
+        refreshMaps();preset.setSelectedId(0,juce::dontSendNotification);repaint();
     }
     juce::Rectangle<int> homeGlobalPanel(juce::Rectangle<int> body) const
     {
@@ -1043,15 +1079,17 @@ private:
     void drawMonitorPanel(juce::Graphics& g,juce::Rectangle<int> r,const MotionNoteTrace& trace,bool input)
     {
         panel(g,r);r=r.reduced(5);
-        homeTitle(g,r.removeFromTop(19),input?tr(u8"ENTR\u00c9E MIDI","MIDI INPUT"):tr("SORTIE MIDI","MIDI OUTPUT"));
-        auto stats=r.removeFromLeft(r.getWidth()*39/100).reduced(3,0);
+        homeTitle(g,r.removeFromTop(19),input?tr(u8"ENTR\u00c9E MIDI","MIDI INPUT"):tr("SORTIE MIDI","MIDI OUTPUT"),juce::String((juce::int64)(input?p.monitor.inputEvents.load():p.monitor.outputEvents.load()))+" EVT");
+        auto stats=r.removeFromLeft(r.getWidth()*35/100).reduced(3,0);
+        g.setColour(juce::Colour(0xff080e14));g.fillRoundedRectangle(stats.toFloat(),3);stats=stats.reduced(3,1);
         const int line=juce::jmax(1,stats.getHeight()/4);
         g.setColour(juce::Colour(0xff69e4e8));g.setFont(14.0f);
         g.drawFittedText(noteName(trace.lastNote.load()),stats.removeFromTop(line),juce::Justification::centredLeft,1);
         g.setColour(juce::Colour(0xffaebdc9));g.setFont(10.0f);
         g.drawFittedText("VEL "+juce::String(trace.lastVelocity.load()),stats.removeFromTop(line),juce::Justification::centredLeft,1);
         g.drawFittedText("CH "+juce::String(trace.lastChannel.load()),stats.removeFromTop(line),juce::Justification::centredLeft,1);
-        g.drawFittedText(juce::String((juce::int64)(input?p.monitor.inputEvents.load():p.monitor.outputEvents.load()))+" EVT",stats,juce::Justification::centredLeft,1);
+        auto meter=stats.reduced(1,2);g.setColour(juce::Colour(0xff34414d));g.fillRoundedRectangle(meter.toFloat(),2);
+        g.setColour(juce::Colour(input?0xff32c5d5:0xff48d2a4));g.fillRoundedRectangle(meter.withWidth(meter.getWidth()*juce::jlimit(0,127,trace.lastVelocity.load())/127).toFloat(),2);
         drawTrace(g,r.reduced(2),trace,false,false);
     }
     void drawHome(juce::Graphics& g,juce::Rectangle<int> r)
@@ -1148,8 +1186,8 @@ private:
     }
     using Values=PerformanceState::Values;
     using Snapshot=MotionSnapshot;
-    Snapshot snapshot() const {Snapshot v;v.values=p.performance.snapshot();v.globals=p.performance.globals();for(int i=0;i<4;++i){v.routes[i]=p.performance.routes[i].load();v.globalRoutes[i]=p.performance.globalRoutes[i].load();}v.channel=p.channel.load();v.bypass=p.performance.bypass.load();v.sync=p.syncSettings();v.maps=p.performance.mappingSnapshot();return v;}
-    void apply(Snapshot v){v.sanitize();p.setSync(v.sync);refreshSync();p.performance.learnTarget.store(-1);learn.setToggleState(false,juce::dontSendNotification);if(p.channel.exchange(v.channel)!=v.channel){p.keys.reset();p.panicRequested.store(true);p.performance.dirty.fetch_or(15u);}p.performance.setBypass(v.bypass);for(int i=0;i<4;++i)p.performance.routes[i].store(v.routes[i]);p.performance.apply(v.values);for(int i=0;i<4;++i){p.performance.setGlobal(i,v.globals[i]);p.performance.globalRoutes[i].store(v.globalRoutes[i]);}p.performance.applyMaps(v.maps);refreshMaps();}
+    Snapshot snapshot() const {Snapshot v;v.values=p.performance.snapshot();v.globals=p.performance.globals();for(int i=0;i<4;++i){v.routes[i]=p.performance.routes[i].load();v.globalRoutes[i]=p.performance.globalRoutes[i].load();}v.channel=p.channel.load();v.bypass=p.performance.bypass.load();v.sync=p.syncSettings();v.maps=p.performance.mappingSnapshot();v.matrix=p.performance.matrixSnapshot();return v;}
+    void apply(Snapshot v){v.sanitize();p.setSync(v.sync);refreshSync();p.performance.learnTarget.store(-1);learn.setToggleState(false,juce::dontSendNotification);if(p.channel.exchange(v.channel)!=v.channel){p.keys.reset();p.panicRequested.store(true);p.performance.dirty.fetch_or(15u);}p.performance.setBypass(v.bypass);for(int i=0;i<4;++i)p.performance.routes[i].store(v.routes[i]);p.performance.apply(v.values);for(int i=0;i<4;++i){p.performance.setGlobal(i,v.globals[i]);p.performance.globalRoutes[i].store(v.globalRoutes[i]);}p.performance.applyMaps(v.maps);p.performance.applyMatrix(v.matrix);refreshMaps();}
     juce::PopupMenu macroMenu(int i)
     {
         juce::PopupMenu menu;
@@ -1183,6 +1221,7 @@ private:
     void mouseDown(const juce::MouseEvent& e) override
     {
         if(!e.mods.isPopupMenu())return;
+        for(int i=0;i<4;++i)if(e.originalComponent==&macros[(size_t)i]){showMappingMenu(i,&macros[(size_t)i]);return;}
         for(int i=0;i<4;++i)if(e.originalComponent==&centralMacros[(size_t)i]){showMappingMenu(i,&centralMacros[(size_t)i]);return;}
         for(int i=0;i<8;++i)if(e.originalComponent==(i<4?&macros[(size_t)i]:&globalKnobs[(size_t)i-4]))
         {

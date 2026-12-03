@@ -23,26 +23,65 @@ struct PerformanceState
     static constexpr int maximum(int m) noexcept {return (m>>10)&127;}
     static constexpr int sanitizeMap(int m) noexcept {return m<0||m>131071||destination(m)>4?defaultMap:makeMap(destination(m),minimum(m),maximum(m));}
     std::array<std::atomic<int>,4> maps{};
+    using Matrix=std::array<int,4>;
+    static constexpr Matrix emptyMatrix{0,0,0,0};
+    std::array<std::atomic<int>,4> matrix{};
+    static constexpr int makeRoute(int owner,int lo,int hi,int curve) noexcept
+    {return owner<0||owner>3?0:(owner+1)|(std::clamp(lo,0,127)<<3)|(std::clamp(hi,0,127)<<10)|(std::clamp(curve,0,2)<<17);}
+    static constexpr int source(int r) noexcept{return (r&7)-1;}
+    static constexpr int curve(int r) noexcept{return (r>>17)&3;}
+    static constexpr int sanitizeRoute(int r) noexcept
+    {return r<0||r>=393216||source(r)<0||source(r)>3||curve(r)>2?0:makeRoute(source(r),minimum(r),maximum(r),curve(r));}
+    int routeAt(int d) const noexcept
+    {
+        if(d<0||d>=4)return 0;
+        const int r=matrix[d].load();if(r)return r;
+        for(int i=0;i<4;++i){const int m=maps[i].load();if(destination(m)==d+1)return makeRoute(i,minimum(m),maximum(m),0);}
+        return 0;
+    }
+    void setDestination(int i,int d,int lo,int hi,int shape) noexcept
+    {
+        if(i<0||i>=4||d<0||d>=4)return;
+        for(int j=0;j<4;++j)if(destination(maps[j].load())==d+1)maps[j].store(defaultMap);
+        matrix[d].store(makeRoute(i,lo,hi,shape));
+    }
+    void removeDestination(int i,int d) noexcept
+    {
+        if(d<0||d>=4||source(routeAt(d))!=i)return;
+        for(int j=0;j<4;++j)if(destination(maps[j].load())==d+1)maps[j].store(defaultMap);
+        matrix[d].store(0);
+    }
+    Matrix matrixSnapshot() const noexcept {return {matrix[0].load(),matrix[1].load(),matrix[2].load(),matrix[3].load()};}
+    void applyMatrix(const Matrix& v) noexcept {for(int d=0;d<4;++d)matrix[d].store(sanitizeRoute(v[d]));}
+    static int shaped(int value,int shape) noexcept
+    {
+        value=std::clamp(value,0,127);
+        if(shape==1)return (value*value+63)/127;
+        if(shape==2)return 127-((127-value)*(127-value)+63)/127;
+        return value;
+    }
     void setMap(int i,int m) noexcept
     {
         if(i<0||i>=4)return;
         m=sanitizeMap(m);
+        for(int j=0;j<4;++j)if(source(matrix[j].load())==i)matrix[j].store(0);
         const int d=destination(m);
+        if(d>0)matrix[d-1].store(0);
         if(d>0)for(int j=0;j<4;++j)if(j!=i&&destination(maps[j].load())==d)maps[j].store(defaultMap);
         maps[i].store(m);
     }
     int owner(int target) const noexcept
-    {for(int i=0;i<4;++i)if(destination(maps[i].load())==target+1)return i;return -1;}
+    {return source(routeAt(target));}
     Values mappingSnapshot() const noexcept {return {maps[0].load(),maps[1].load(),maps[2].load(),maps[3].load()};}
-    void applyMaps(const Values& v) noexcept {for(int i=0;i<4;++i)maps[i].store(defaultMap);for(int i=0;i<4;++i)setMap(i,v[i]);}
+    void applyMaps(const Values& v) noexcept {for(int i=0;i<4;++i){maps[i].store(defaultMap);matrix[i].store(0);}for(int i=0;i<4;++i)setMap(i,v[i]);}
     Values effectiveGlobals() const noexcept
     {
         auto result=globals();
-        for(int i=0;i<4;++i)
+        for(int d=0;d<4;++d)
         {
-            const int m=maps[i].load(),d=destination(m)-1;
-            if(d<0||d>=4)continue;
-            const int v=values[i].load(),lo=minimum(m),hi=maximum(m);
+            const int m=routeAt(d),i=source(m);
+            if(i<0||i>=4)continue;
+            const int v=shaped(values[i].load(),curve(m)),lo=minimum(m),hi=maximum(m);
             const int normalized=(lo*(127-v)+hi*v+63)/127;
             result[d]=globalMin[d]+(normalized*(globalMax[d]-globalMin[d])+63)/127;
         }

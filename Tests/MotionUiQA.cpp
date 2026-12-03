@@ -227,6 +227,29 @@ int main(int argc,char** argv)
     if(!routeNote)return 63;
     juce::MemoryBlock mappedState;routed.getStateInformation(mappedState);MotionProcessor mappedRestore;mappedRestore.setStateInformation(mappedState.getData(),(int)mappedState.getSize());
     if(mappedRestore.performance.mappingSnapshot()!=routed.performance.mappingSnapshot())return 64;
+    // Dense-load timing: 512 simultaneous voices, three blocks per trial, all channels.
+    juce::String denseReport="buffer_samples,trials,mean_on_us,max_on_us,mean_off_us,max_off_us\n";
+    for(int buffer:{32,64,128,256,512,1024,2048})
+    {
+        MotionGlobalEngine load;load.prepare(buffer);juce::MidiBuffer batch;batch.ensureSize(65536);
+        double onSum=0,offSum=0,onPeak=0,offPeak=0;
+        constexpr int trials=16;
+        for(int trial=0;trial<trials;++trial)
+        {
+            batch.clear();for(int ch=1;ch<=16;++ch)for(int note=36;note<68;++note)batch.addEvent(juce::MidiMessage::noteOn(ch,note,(juce::uint8)100),0);
+            auto t=juce::Time::getMillisecondCounterHiRes();load.process(batch,buffer,48000,120,0,{0,100,100,0},false);
+            auto us=(juce::Time::getMillisecondCounterHiRes()-t)*1000.0;onSum+=us;onPeak=std::max(onPeak,us);
+            int count=0;for(auto event:batch)if(event.getMessage().isNoteOn())++count;if(count!=512)return 66;
+            batch.clear();load.process(batch,buffer,48000,120,0,{0,100,100,0},false);
+            if(!batch.isEmpty())return 67;
+            batch.clear();for(int ch=1;ch<=16;++ch)for(int note=36;note<68;++note)batch.addEvent(juce::MidiMessage::noteOff(ch,note),0);
+            t=juce::Time::getMillisecondCounterHiRes();load.process(batch,buffer,48000,120,0,{0,100,100,0},false);
+            us=(juce::Time::getMillisecondCounterHiRes()-t)*1000.0;offSum+=us;offPeak=std::max(offPeak,us);
+            count=0;for(auto event:batch)if(event.getMessage().isNoteOff())++count;if(count!=512)return 68;
+        }
+        denseReport+=juce::String(buffer)+","+juce::String(trials)+","+juce::String(onSum/trials,3)+","+juce::String(onPeak,3)+","+juce::String(offSum/trials,3)+","+juce::String(offPeak,3)+"\n";
+    }
+    if(!dir.getChildFile("dense-load.csv").replaceWithText(denseReport))return 69;
     MotionProcessor visualProcessor;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
     juce::String workflowReport;

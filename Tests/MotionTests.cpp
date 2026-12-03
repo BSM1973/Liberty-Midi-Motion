@@ -61,5 +61,13 @@ int main()
     m2.setMap(1,PerformanceState::defaultMap);if(m2.effectiveGlobals()[0]!=0)return 32;
     m2.setMap(2,PerformanceState::makeMap(4,32,96));m2.set(2,127);
     if(m2.effectiveGlobals()[3]!=38)return 33;
+    PerformanceState multi;
+    multi.set(0,64);multi.setDestination(0,0,0,127,0);multi.setDestination(0,1,0,127,1);multi.setDestination(0,3,127,0,2);
+    auto eff=multi.effectiveGlobals();
+    if(eff[0]!=0||eff[1]!=51||eff[3]!=12)return 34;
+    multi.setDestination(1,1,0,127,0);if(multi.owner(1)!=1||multi.owner(0)!=0)return 35;
+    multi.removeDestination(0,0);if(multi.owner(0)!=-1||multi.owner(3)!=0)return 36;
+    MotionSnapshot matrixState;matrixState.matrix=multi.matrixSnapshot();matrixState.sanitize();
+    if(matrixState.matrix!=multi.matrixSnapshot())return 37;
     return 0;
 }

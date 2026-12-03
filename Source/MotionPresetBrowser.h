@@ -46,7 +46,7 @@ public:
         if(isolatedDirectory==juce::File()){report+="Test directory required";return false;}
         open();
         const int initial=count();
-        MotionSnapshot sample;sample.values={20,40,60,80};sample.channel=5;sample.routes={20,-1,74,-1};sample.globals={-7,120,65,20};sample.globalRoutes={-1,199,-1,-1};sample.sync={true,13550,68,8};sample.maps[0]=PerformanceState::makeMap(2,32,96);
+        MotionSnapshot sample;sample.values={20,40,60,80};sample.channel=5;sample.routes={20,-1,74,-1};sample.globals={-7,120,65,20};sample.globalRoutes={-1,199,-1,-1};sample.sync={true,13550,68,8};sample.maps[0]=PerformanceState::makeMap(2,32,96);sample.matrix[0]=PerformanceState::makeRoute(0,7,111,1);sample.matrix[3]=PerformanceState::makeRoute(0,90,12,2);
         capture=[sample]{return sample;};
         name.setText("QA isolated preset",false);saveUser();
         if(count()!=initial+1){report+="User save";return false;}
@@ -118,6 +118,7 @@ public:
                 e.state.globals[i]=xml->getIntAttribute("g"+juce::String(i),PerformanceState::globalDefaults[i]);
                 e.state.globalRoutes[i]=xml->getIntAttribute("gr"+juce::String(i),-1);
                 e.state.maps[i]=xml->getIntAttribute("map"+juce::String(i),PerformanceState::defaultMap);
+                e.state.matrix[i]=xml->getIntAttribute("matrix"+juce::String(i),0);
             }
             e.state.channel=xml->getIntAttribute("channel",1);e.state.bypass=xml->getBoolAttribute("bypass");
             e.state.sync.internal=xml->getBoolAttribute("internal",false);e.state.sync.bpm100=xml->getIntAttribute("bpm100",12000);e.state.sync.signature=xml->getIntAttribute("signature",44);e.state.sync.division=xml->getIntAttribute("division",16);
@@ -227,7 +228,7 @@ private:
         auto dir=directory();auto id=juce::Uuid().toString();
         auto state=capture();state.sanitize();
         juce::XmlElement x("MotionPreset");x.setAttribute("name",label);x.setAttribute("channel",state.channel);x.setAttribute("bypass",state.bypass);x.setAttribute("internal",state.sync.internal);x.setAttribute("bpm100",state.sync.bpm100);x.setAttribute("signature",state.sync.signature);x.setAttribute("division",state.sync.division);
-        for(int i=0;i<4;++i){x.setAttribute("v"+juce::String(i),state.values[i]);x.setAttribute("r"+juce::String(i),state.routes[i]);x.setAttribute("g"+juce::String(i),state.globals[i]);x.setAttribute("gr"+juce::String(i),state.globalRoutes[i]);x.setAttribute("map"+juce::String(i),state.maps[i]);}
+        for(int i=0;i<4;++i){x.setAttribute("v"+juce::String(i),state.values[i]);x.setAttribute("r"+juce::String(i),state.routes[i]);x.setAttribute("g"+juce::String(i),state.globals[i]);x.setAttribute("gr"+juce::String(i),state.globalRoutes[i]);x.setAttribute("map"+juce::String(i),state.maps[i]);x.setAttribute("matrix"+juce::String(i),state.matrix[i]);}
         if(!dir.createDirectory().wasOk()||!dir.getChildFile(id+".motionpreset").replaceWithText(x.toString()))
         {status.setText(tr("Erreur de sauvegarde","Save failed"),juce::dontSendNotification);return;}
         name.clear();open();categories.selectRow(14);filter.setSelectedId(1,juce::dontSendNotification);search.clear();refresh();
