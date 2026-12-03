@@ -45,6 +45,8 @@ public:
     ~MotionPresetBrowser() override {list.setModel(nullptr);}
     void open()
     {
+        list.deselectAllRows();
+        visible.clear();
         entries.erase(std::remove_if(entries.begin(),entries.end(),[](const Entry& e){return e.user;}),entries.end());
         auto dir=directory();
         for(const auto& file:dir.findChildFiles(juce::File::findFiles,false,"*.motionpreset"))
@@ -69,7 +71,7 @@ public:
     void setLanguage(bool fr)
     {
         french=fr;
-        category.changeItemText(1,tr("Toutes les catégories","All categories"));
+        category.changeItemText(1,tr(u8"Toutes les cat\u00e9gories","All categories"));
         category.changeItemText(3,tr(u8"Arp\u00e8ges","Arpeggios"));
         category.changeItemText(4,tr(u8"S\u00e9quences","Sequences"));
         category.changeItemText(6,tr("Utilisateur","User"));
@@ -129,7 +131,7 @@ private:
         name.clear();open();category.setSelectedId(6,juce::dontSendNotification);filter.setSelectedId(1,juce::dontSendNotification);search.clear();refresh();
         status.setText(tr(u8"Enregistr\u00e9","Saved"),juce::dontSendNotification);
     }
-    Entry* selected(){auto row=list.getSelectedRow();return row>=0&&row<(int)visible.size()?&entries[(size_t)visible[(size_t)row]]:nullptr;}
+    Entry* selected(){const auto row=list.getSelectedRow();if(row<0||row>=(int)visible.size())return nullptr;const auto i=visible[(size_t)row];return i>=0&&i<(int)entries.size()?&entries[(size_t)i]:nullptr;}
     void refresh()
     {
         auto* before=selected();auto id=before?before->id:juce::String();
