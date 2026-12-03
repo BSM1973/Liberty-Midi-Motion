@@ -1,7 +1,9 @@
 #include "../Source/Plugin.cpp"
 #include <iostream>
+#include <memory>
 int main(int argc,char** argv)
 {
+    std::cerr<<"[NativeGeometry] start / GUI initialization"<<std::endl;
     juce::ScopedJuceInitialiser_GUI gui;
     if(argc!=2)return 1;
     auto dir=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1]));
@@ -13,7 +15,8 @@ int main(int argc,char** argv)
     if(motionHasVisibleContent(blank)||motionMenuHasText(blank,3))return 20;
     {juce::Graphics g(blank);g.setColour(juce::Colours::white);g.fillRect(30,10,40,8);}
     if(!motionHasVisibleContent(blank)||motionMenuHasText(blank,3))return 21;
-    MotionProcessor processor;
+    std::cerr<<"[NativeGeometry] processor regression"<<std::endl;
+    auto processorStorage=std::make_unique<MotionProcessor>();auto& processor=*processorStorage;
     // Exercise the real plugin processor (not only the helper state).
     juce::AudioBuffer<float> audio(1,128);
     juce::MidiBuffer midi;
@@ -40,7 +43,7 @@ int main(int argc,char** argv)
     midi.clear();processor.panicRequested.store(true);processor.processBlock(audio,midi);
     int panic=0;for(const auto event:midi)if(event.getMessage().isAllNotesOff()||event.getMessage().isAllSoundOff())++panic;
     if(panic!=32)return 10;
-    juce::MemoryBlock state;processor.getStateInformation(state);MotionProcessor restored;restored.setStateInformation(state.getData(),(int)state.getSize());
+    juce::MemoryBlock state;processor.getStateInformation(state);auto restoredStorage=std::make_unique<MotionProcessor>();auto& restored=*restoredStorage;restored.setStateInformation(state.getData(),(int)state.getSize());
     if(restored.performance.values[1].load()!=77||restored.performance.routes[1].load()!=458)return 11;
     // Check release and generated performance CCs, including bypass.
     midi.clear();midi.addEvent(juce::MidiMessage::noteOff(2,60),37);
@@ -63,7 +66,8 @@ int main(int argc,char** argv)
     int macros=0;for(const auto event:midi){auto m=event.getMessage();if(m.isController()&&m.getControllerNumber()>=20&&m.getControllerNumber()<=23)++macros;}
     if(macros!=4)return 13;
     // Real processor note timing and emergency channel termination.
-    MotionProcessor duration;duration.prepareToPlay(48000,4800);
+    std::cerr<<"[NativeGeometry] note timing"<<std::endl;
+    auto durationStorage=std::make_unique<MotionProcessor>();auto& duration=*durationStorage;duration.prepareToPlay(48000,4800);
     juce::AudioBuffer<float> block(1,4800);juce::MidiBuffer notes;
     notes.addEvent(juce::MidiMessage::noteOn(2,60,(juce::uint8)100),480);
     duration.processBlock(block,notes);notes.clear();
@@ -75,7 +79,7 @@ int main(int argc,char** argv)
     notes.clear();duration.panicRequested.store(true);duration.processBlock(block,notes);
     spans=motionCollectSpans(duration.outputTrace,400,8000);
     if(spans.size()!=2||spans[1].held||spans[1].end!=399)return 29;
-    MotionNoteTrace pair;
+    auto pairStorage=std::make_unique<MotionNoteTrace>();auto& pair=*pairStorage;
     pair.push(0,60,90,1,true);pair.push(10,60,80,2,true);pair.push(20,60,70,1,true);
     pair.push(30,60,0,1,false);pair.push(40,0,0,2,false,true);
     spans=motionCollectSpans(pair,50,100);
@@ -84,12 +88,13 @@ int main(int argc,char** argv)
     if(grid.windowMs!=8000||grid.phaseMs!=250||!grid.hostPhase)return 31;
     grid=MotionGrid::make(12000,6,8,2,0);
     if(grid.windowMs!=3000||!grid.hostTempo)return 32;
-    MotionNoteTrace wrap;
+    auto wrapStorage=std::make_unique<MotionNoteTrace>();auto& wrap=*wrapStorage;
     for(unsigned i=0;i<600;++i)wrap.push(i,60,90,1,true);
     if(wrap.read(0,e)||!wrap.read(599,e)||e.tick!=599||e.note!=60)return 27;
     // Real global processor: transpose/velocity, parameter changes during held notes,
     // gate deadline across blocks, swing delay and panic cancellation.
-    MotionProcessor gp;gp.prepareToPlay(48000,4800);
+    std::cerr<<"[NativeGeometry] global transformations"<<std::endl;
+    auto gpStorage=std::make_unique<MotionProcessor>();auto& gp=*gpStorage;gp.prepareToPlay(48000,4800);
     juce::AudioBuffer<float> gb(1,4800);juce::MidiBuffer gm;
     gp.performance.setGlobal(0,12);gp.performance.setGlobal(1,50);
     gm.addEvent(juce::MidiMessage::noteOn(2,60,(juce::uint8)100),100);gp.processBlock(gb,gm);
@@ -98,13 +103,13 @@ int main(int argc,char** argv)
     gp.performance.setGlobal(0,-12);gp.performance.setBypass(true);gm.clear();gm.addEvent(juce::MidiMessage::noteOff(2,60),20);gp.processBlock(gb,gm);
     bool retained=false;for(auto event:gm){auto m=event.getMessage();retained|=m.isNoteOff()&&m.getNoteNumber()==72&&event.samplePosition==20;}
     if(!retained)return 34;
-    MotionProcessor gate;gate.prepareToPlay(48000,4800);gate.performance.setGlobal(2,50);
+    auto gateStorage=std::make_unique<MotionProcessor>();auto& gate=*gateStorage;gate.prepareToPlay(48000,4800);gate.performance.setGlobal(2,50);
     gm.clear();gm.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),3000);gate.processBlock(gb,gm);
     gm.clear();gate.processBlock(gb,gm);
     bool ended=false;for(auto event:gm){auto m=event.getMessage();ended|=m.isNoteOff()&&m.getNoteNumber()==60&&event.samplePosition==1200;}
     if(!ended)return 35;
     gm.clear();gm.addEvent(juce::MidiMessage::noteOff(1,60),20);gate.processBlock(gb,gm);if(!gm.isEmpty())return 36;
-    MotionProcessor sw;sw.prepareToPlay(48000,4800);sw.performance.setGlobal(3,50);
+    auto swStorage=std::make_unique<MotionProcessor>();auto& sw=*swStorage;sw.prepareToPlay(48000,4800);sw.performance.setGlobal(3,50);
     gm.clear();sw.processBlock(gb,gm);gm.clear();gm.addEvent(juce::MidiMessage::noteOn(1,64,(juce::uint8)100),1200);sw.processBlock(gb,gm);
     bool delayed=false;for(auto event:gm){auto m=event.getMessage();delayed|=m.isNoteOn()&&m.getNoteNumber()==64&&event.samplePosition==4200;}
     if(!delayed)return 37;
@@ -112,10 +117,11 @@ int main(int argc,char** argv)
     bool delayedOff=false;for(auto event:gm){auto m=event.getMessage();delayedOff|=m.isNoteOff()&&m.getNoteNumber()==64&&event.samplePosition==3100;}
     if(!delayedOff)return 38;
     juce::MemoryBlock globalState;sw.performance.setGlobal(0,7);sw.performance.globalRoutes[0].store(199);sw.getStateInformation(globalState);
-    MotionProcessor restoredGlobal;restoredGlobal.setStateInformation(globalState.getData(),(int)globalState.getSize());
+    auto restoredGlobalStorage=std::make_unique<MotionProcessor>();auto& restoredGlobal=*restoredGlobalStorage;restoredGlobal.setStateInformation(globalState.getData(),(int)globalState.getSize());
     if(restoredGlobal.performance.globalValues[0].load()!=7||restoredGlobal.performance.globalRoutes[0].load()!=199)return 39;
     // Internal tempo and selected rhythmic division, sustain pass-through and panic cleanup.
-    MotionProcessor syncProcessor;syncProcessor.prepareToPlay(48000,4800);
+    std::cerr<<"[NativeGeometry] sync and sustain"<<std::endl;
+    auto syncProcessorStorage=std::make_unique<MotionProcessor>();auto& syncProcessor=*syncProcessorStorage;syncProcessor.prepareToPlay(48000,4800);
     syncProcessor.setSync({true,6000,68,8});syncProcessor.performance.setGlobal(2,50);
     gm.clear();gm.addEvent(juce::MidiMessage::controllerEvent(1,64,127),0);gm.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);
     syncProcessor.processBlock(gb,gm);
@@ -125,13 +131,14 @@ int main(int argc,char** argv)
     gm.clear();syncProcessor.panicRequested.store(true);syncProcessor.processBlock(gb,gm);
     bool pedalOff=false;for(auto event:gm)pedalOff|=event.getMessage().isController()&&event.getMessage().getControllerNumber()==64&&event.getMessage().getControllerValue()==0;
     if(!pedalOff)return 42;
-    juce::MemoryBlock syncState;syncProcessor.getStateInformation(syncState);MotionProcessor syncRestored;syncRestored.setStateInformation(syncState.getData(),(int)syncState.getSize());
+    juce::MemoryBlock syncState;syncProcessor.getStateInformation(syncState);auto syncRestoredStorage=std::make_unique<MotionProcessor>();auto& syncRestored=*syncRestoredStorage;syncRestored.setStateInformation(syncState.getData(),(int)syncState.getSize());
     if(!(syncRestored.syncSettings()==syncProcessor.syncSettings()))return 43;
     // Seven buffer sizes: causal note/gate scheduling across block boundaries, no hung notes.
+    std::cerr<<"[NativeGeometry] seven buffer sizes"<<std::endl;
     juce::String timingReport="buffer_samples,blocks,mean_process_us,max_process_us\n";
     for(int buffer:{32,64,128,256,512,1024,2048})
     {
-        MotionProcessor stress;stress.prepareToPlay(48000,buffer);stress.setSync({true,12000,44,16});
+        auto stressStorage=std::make_unique<MotionProcessor>();auto& stress=*stressStorage;stress.prepareToPlay(48000,buffer);stress.setSync({true,12000,44,16});
         stress.performance.setGlobal(0,7);stress.performance.setGlobal(2,50);stress.performance.setGlobal(3,30);
         juce::AudioBuffer<float> data(1,buffer);juce::MidiBuffer events;
         int on=0,off=0,blocks=0;double sum=0,peak=0;
@@ -153,7 +160,8 @@ int main(int argc,char** argv)
     }
     if(!dir.getChildFile("buffer-timing.csv").replaceWithText(timingReport))return 48;
     // Remaining gate deadline scales with BPM changes.
-    MotionGlobalEngine tempoChange;tempoChange.prepare(4800);
+    std::cerr<<"[NativeGeometry] scheduler and discontinuity"<<std::endl;
+    auto tempoChangeStorage=std::make_unique<MotionGlobalEngine>();auto& tempoChange=*tempoChangeStorage;tempoChange.prepare(4800);
     juce::MidiBuffer temp;temp.ensureSize(65536);
     temp.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);
     tempoChange.process(temp,1000,48000,120,0,{0,100,50,0},false);
@@ -161,7 +169,7 @@ int main(int argc,char** argv)
     bool retimed=false;for(auto event:temp)retimed|=event.getMessage().isNoteOff()&&event.samplePosition==4000;
     if(!retimed)return 49;
     // Collision/retrigger of two input pitches clamped to the same output.
-    MotionGlobalEngine collision;collision.prepare(256);temp.clear();
+    auto collisionStorage=std::make_unique<MotionGlobalEngine>();auto& collision=*collisionStorage;collision.prepare(256);temp.clear();
     temp.addEvent(juce::MidiMessage::noteOn(1,120,(juce::uint8)90),0);
     temp.addEvent(juce::MidiMessage::noteOn(1,121,(juce::uint8)91),10);
     temp.addEvent(juce::MidiMessage::noteOff(1,120),20);
@@ -170,7 +178,7 @@ int main(int argc,char** argv)
     int con=0,coff=0;for(auto event:temp){auto m=event.getMessage();if(m.isNoteOn())++con;if(m.isNoteOff()){++coff;if(event.samplePosition!=10&&event.samplePosition!=30)return 50;}}
     if(con!=2||coff!=2)return 51;
     // Pending swing voice cancelled at a transport discontinuity.
-    MotionGlobalEngine seek;seek.prepare(256);temp.clear();
+    auto seekStorage=std::make_unique<MotionGlobalEngine>();auto& seek=*seekStorage;seek.prepare(256);temp.clear();
     temp.addEvent(juce::MidiMessage::noteOn(3,60,(juce::uint8)100),0);
     seek.process(temp,256,48000,120,.25,{0,100,100,50},false);
     if(!temp.isEmpty())return 52;
@@ -178,10 +186,11 @@ int main(int argc,char** argv)
     int resets=0;for(auto event:temp){auto m=event.getMessage();if(m.isNoteOn())return 53;if(m.isAllNotesOff()||m.isAllSoundOff())++resets;}
     if(resets!=32)return 54;
     // 35 combinations, all 16 channels, identical note positions checked across buffers.
+    std::cerr<<"[NativeGeometry] 35 sample-rate / buffer combinations"<<std::endl;
     juce::String matrix="sample_rate,buffer_samples,blocks,note_on,note_off,mean_us,max_us\n";
     for(int rate:{44100,48000,88200,96000,192000})for(int buffer:{32,64,128,256,512,1024,2048})
     {
-        MotionGlobalEngine stress;stress.prepare(buffer);juce::MidiBuffer events;events.ensureSize(65536);
+        auto stressStorage=std::make_unique<MotionGlobalEngine>();auto& stress=*stressStorage;stress.prepare(buffer);juce::MidiBuffer events;events.ensureSize(65536);
         const int interval=rate/40,release=interval/2,cycles=8,total=interval*(cycles+2);
         std::array<int,16> ons{},offs{};int blocks=0;double sum=0,peak=0;
         for(int t=0;t<total;t+=buffer)
@@ -210,7 +219,8 @@ int main(int argc,char** argv)
     }
     if(!dir.getChildFile("realtime-matrix.csv").replaceWithText(matrix))return 59;
     // Full 512 allocated voices over 16 channels, with sustain and actual release.
-    MotionGlobalEngine full;full.prepare(2048);juce::MidiBuffer dense;dense.ensureSize(65536);
+    std::cerr<<"[NativeGeometry] 512 voices"<<std::endl;
+    auto fullStorage=std::make_unique<MotionGlobalEngine>();auto& full=*fullStorage;full.prepare(2048);juce::MidiBuffer dense;dense.ensureSize(65536);
     for(int ch=1;ch<=16;++ch){dense.addEvent(juce::MidiMessage::controllerEvent(ch,64,127),0);for(int n=36;n<68;++n)dense.addEvent(juce::MidiMessage::noteOn(ch,n,(juce::uint8)100),1);}
     full.process(dense,2048,48000,120,0,{0,100,100,0},false);
     int fullOn=0,fullOff=0;for(auto event:dense){auto m=event.getMessage();if(m.isNoteOn())++fullOn;if(m.isNoteOff())++fullOff;}
@@ -221,17 +231,18 @@ int main(int argc,char** argv)
     dense.clear();full.process(dense,2048,48000,120,.2,{0,100,100,0},false,16,true);
     int releasedPedals=0;for(auto event:dense){auto m=event.getMessage();if(m.isController()&&m.getControllerNumber()==64&&m.getControllerValue()==0)++releasedPedals;}
     if(releasedPedals!=16)return 62;
-    MotionProcessor routed;routed.prepareToPlay(48000,256);routed.performance.setMap(0,PerformanceState::makeMap(1,0,127));routed.performance.set(0,127);
+    auto routedStorage=std::make_unique<MotionProcessor>();auto& routed=*routedStorage;routed.prepareToPlay(48000,256);routed.performance.setMap(0,PerformanceState::makeMap(1,0,127));routed.performance.set(0,127);
     juce::AudioBuffer<float> routedAudio(1,256);dense.clear();dense.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),1);routed.processBlock(routedAudio,dense);
     bool routeNote=false;for(auto event:dense){auto m=event.getMessage();routeNote|=m.isNoteOn()&&m.getNoteNumber()==84;}
     if(!routeNote)return 63;
-    juce::MemoryBlock mappedState;routed.getStateInformation(mappedState);MotionProcessor mappedRestore;mappedRestore.setStateInformation(mappedState.getData(),(int)mappedState.getSize());
+    juce::MemoryBlock mappedState;routed.getStateInformation(mappedState);auto mappedRestoreStorage=std::make_unique<MotionProcessor>();auto& mappedRestore=*mappedRestoreStorage;mappedRestore.setStateInformation(mappedState.getData(),(int)mappedState.getSize());
     if(mappedRestore.performance.mappingSnapshot()!=routed.performance.mappingSnapshot())return 64;
     // Dense-load timing: 512 simultaneous voices, three blocks per trial, all channels.
+    std::cerr<<"[NativeGeometry] dense load timing"<<std::endl;
     juce::String denseReport="buffer_samples,trials,mean_on_us,max_on_us,mean_off_us,max_off_us\n";
     for(int buffer:{32,64,128,256,512,1024,2048})
     {
-        MotionGlobalEngine load;load.prepare(buffer);juce::MidiBuffer batch;batch.ensureSize(65536);
+        auto loadStorage=std::make_unique<MotionGlobalEngine>();auto& load=*loadStorage;load.prepare(buffer);juce::MidiBuffer batch;batch.ensureSize(65536);
         double onSum=0,offSum=0,onPeak=0,offPeak=0;
         constexpr int trials=16;
         for(int trial=0;trial<trials;++trial)
@@ -250,22 +261,24 @@ int main(int argc,char** argv)
         denseReport+=juce::String(buffer)+","+juce::String(trials)+","+juce::String(onSum/trials,3)+","+juce::String(onPeak,3)+","+juce::String(offSum/trials,3)+","+juce::String(offPeak,3)+"\n";
     }
     if(!dir.getChildFile("dense-load.csv").replaceWithText(denseReport))return 69;
-    MotionProcessor visualProcessor;
+    std::cerr<<"[NativeGeometry] editor and presets"<<std::endl;
+    auto visualProcessorStorage=std::make_unique<MotionProcessor>();auto& visualProcessor=*visualProcessorStorage;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
     juce::String workflowReport;
     {
-        MotionEditor headerEditor(visualProcessor,headerDirectory);
+        auto headerEditorStorage=std::make_unique<MotionEditor>(visualProcessor,headerDirectory);auto& headerEditor=*headerEditorStorage;
         if(!headerEditor.qualifyMacroRouting(workflowReport)){std::cerr<<workflowReport.toStdString();return 65;}
         if(!headerEditor.qualifyMatrixWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 70;}
         if(!headerEditor.qualifyWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 14;}
     }
     if(!headerDirectory.deleteRecursively())return 17;
-    MotionProcessor captureProcessor;
-    MotionEditor editor(captureProcessor);
+    std::cerr<<"[NativeGeometry] native capture setup"<<std::endl;
+    auto captureProcessorStorage=std::make_unique<MotionProcessor>();auto& captureProcessor=*captureProcessorStorage;
+    auto editorStorage=std::make_unique<MotionEditor>(captureProcessor);auto& editor=*editorStorage;
     if(!editor.qualifyMenus(dir,workflowReport)){std::cerr<<workflowReport.toStdString();return 18;}
     auto isolated=dir.getChildFile("test-presets-"+juce::Uuid().toString());
     {
-        MotionPresetBrowser storage(isolated);
+        auto storageStorage=std::make_unique<MotionPresetBrowser>(isolated);auto& storage=*storageStorage;
         if(!storage.qualifyStorage(workflowReport)){std::cerr<<workflowReport.toStdString();return 15;}
     }
     if(!isolated.deleteRecursively())return 16;
@@ -283,6 +296,7 @@ int main(int argc,char** argv)
         if(i%3==1)events.addEvent(juce::MidiMessage::noteOff(1+(i-1)%4,48+((i-1)*7)%25),200);
         captureProcessor.processBlock(captureAudio,events);
     }
+    std::cerr<<"[NativeGeometry] native main and preset captures"<<std::endl;
     int total=0;
     for(int i=0;i<6;++i)for(bool fr:{true,false})for(bool lib:{false,true})
     {
