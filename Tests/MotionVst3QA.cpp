@@ -57,6 +57,27 @@ int main(int argc,char** argv)
         ++scenarios;plugin->releaseResources();
     }
     std::cout<<"VST3 matrix scenarios "<<scenarios<<", MIDI events "<<events<<", silence and state reload passed\n";
+    std::vector<std::unique_ptr<juce::AudioPluginInstance>> instances;
+    for(int i=0;i<8;++i)
+    {
+        auto instance=manager.createPluginInstance(*types[0],48000,128,error);
+        if(!instance){std::cerr<<"Multi-instance "<<i<<" "<<error<<std::endl;return 10;}
+        instance->prepareToPlay(48000,128);instances.push_back(std::move(instance));
+    }
+    juce::AudioBuffer<float> block(2,128);
+    for(int cycle=0;cycle<64;++cycle)for(int i=0;i<8;++i)
+    {
+        const int ch=i+1,note=48+i;auto& instance=*instances[i];midi.clear();block.clear();
+        midi.addEvent(juce::MidiMessage::noteOn(ch,note,(juce::uint8)100),i);
+        instance.processBlock(block,midi);
+        int matched=0;for(auto ev:midi)if(ev.getMessage().isNoteOn()){if(ev.getMessage().getNoteNumber()!=note||ev.getMessage().getChannel()!=ch||ev.samplePosition!=i)return 11;++matched;}
+        if(matched!=1||block.getMagnitude(0,128)!=0.0f)return 12;
+        midi.clear();midi.addEvent(juce::MidiMessage::noteOff(ch,note),127);instance.processBlock(block,midi);
+        matched=0;for(auto ev:midi)if(ev.getMessage().isNoteOff()){if(ev.getMessage().getNoteNumber()!=note||ev.getMessage().getChannel()!=ch||ev.samplePosition!=127)return 13;++matched;}
+        if(matched!=1)return 14;
+    }
+    for(auto& instance:instances)instance->releaseResources();
+    std::cout<<"Eight native instances, 1024 independently routed note events\n";
     std::cout<<"Native VST3 scan, instantiate, instrument category, stereo silence, MIDI on/off passed\n";
     return 0;
 }
