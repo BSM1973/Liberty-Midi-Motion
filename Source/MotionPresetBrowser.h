@@ -12,6 +12,7 @@ public:
     std::function<MotionSnapshot()> capture;
     std::function<void(int)> load;
     std::function<void()> catalogChanged;
+    std::function<void(int)> saved;
     int count() const {return (int)entries.size();}
     juce::String presetName(int i) const {return i>=0&&i<count()?entries[(size_t)i].name:juce::String();}
     juce::String presetId(int i) const {return i>=0&&i<count()?entries[(size_t)i].id:juce::String();}
@@ -170,6 +171,12 @@ public:
         auto n=heading.removeFromLeft(heading.getWidth()*62/100);
         g.drawFittedText(tr("NOM","NAME"),n.reduced(6,0),juce::Justification::centredLeft,1);
         g.drawFittedText(tr(u8"CAT\u00c9GORIE","CATEGORY"),heading,juce::Justification::centredLeft,1);
+        if(visible.empty())
+        {
+            // The list paints its own background; the empty-state count is in the heading.
+            g.setColour(juce::Colour(0xff81919f));
+            g.drawFittedText("0",heading.removeFromRight(18),juce::Justification::centredRight,1);
+        }
         auto area=detail.getBounds();
         g.drawFittedText(tr(u8"D\u00c9TAILS DU PRESET","PRESET DETAILS"),area.translated(0,-20).withHeight(20),juce::Justification::centredLeft,1);
         g.setColour(juce::Colour(0xff080e14));g.fillRoundedRectangle(area.toFloat(),5);
@@ -220,7 +227,7 @@ private:
         if(!dir.createDirectory().wasOk()||!dir.getChildFile(id+".motionpreset").replaceWithText(x.toString()))
         {status.setText(tr("Erreur de sauvegarde","Save failed"),juce::dontSendNotification);return;}
         name.clear();open();categories.selectRow(14);filter.setSelectedId(1,juce::dontSendNotification);search.clear();refresh();
-        for(int i=0;i<(int)visible.size();++i)if(entries[(size_t)visible[(size_t)i]].id==id){list.selectRow(i);break;}
+        for(int i=0;i<(int)visible.size();++i)if(entries[(size_t)visible[(size_t)i]].id==id){list.selectRow(i);if(saved)saved(visible[(size_t)i]);break;}
         status.setText(tr(u8"Enregistr\u00e9","Saved"),juce::dontSendNotification);
     }
     Entry* selected(){const auto row=list.getSelectedRow();if(row<0||row>=(int)visible.size())return nullptr;const auto i=visible[(size_t)row];return i>=0&&i<(int)entries.size()?&entries[(size_t)i]:nullptr;}
@@ -259,6 +266,7 @@ private:
         g.setColour(juce::Colour(0xffaebdc9));g.setFont(juce::jlimit(11.0f,14.0f,h*.42f));
         g.drawFittedText(categoryLabel(e.category),40+nameWidth,0,w-45-nameWidth,h,juce::Justification::centredLeft,1);
     }
+    juce::String getTooltipForRow(int row) override {return row>=0&&row<(int)visible.size()?entries[(size_t)visible[(size_t)row]].name:juce::String();}
     void selectedRowsChanged(int) override {updateDetails();}
     void listBoxItemDoubleClicked(int,const juce::MouseEvent&) override {loadSelection();}
     void updateDetails()

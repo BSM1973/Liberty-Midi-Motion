@@ -107,6 +107,20 @@ public:
 class MotionLook final : public juce::LookAndFeel_V4
 {
 public:
+    MotionLook()
+    {
+        setColour(juce::PopupMenu::backgroundColourId,juce::Colour(0xff101821));
+        setColour(juce::PopupMenu::textColourId,juce::Colour(0xffeffcfd));
+        setColour(juce::PopupMenu::highlightedBackgroundColourId,juce::Colour(0xff14545e));
+        setColour(juce::PopupMenu::highlightedTextColourId,juce::Colour(0xffeffcfd));
+        setColour(juce::TooltipWindow::backgroundColourId,juce::Colour(0xff101821));
+        setColour(juce::TooltipWindow::textColourId,juce::Colour(0xffeffcfd));
+        setColour(juce::TooltipWindow::outlineColourId,juce::Colour(0xff34414d));
+        setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff080e14));
+        setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff34414d));
+        setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xff32c5d5));
+        setColour(juce::TextEditor::textColourId,juce::Colour(0xffeffcfd));
+    }
     void drawButtonBackground(juce::Graphics& g,juce::Button& button,const juce::Colour& colour,bool hover,bool down) override
     {
         const auto r=button.getLocalBounds().toFloat().reduced(.6f);
@@ -350,6 +364,7 @@ public:
         browser.capture=[this]{return snapshot();};
         browser.load=[this](int i){selectPreset(i+1);browser.setVisible(false);};
         browser.catalogChanged=[this]{rebuildPresetMenu();};
+        browser.saved=[this](int i){if(i>=0&&i<browser.count()&&browser.presetState(i)==snapshot()){selectedPresetId=browser.presetId(i);preset.setSelectedId(i+1,juce::dontSendNotification);favoriteError=false;}};
         browser.open();
         browser.close=[this]{browser.setVisible(false);};
         for(auto& m:macros) m.addMouseListener(this,false);
@@ -390,6 +405,7 @@ public:
         if(!check(browser.isVisible(),"Header save opens library"))return false;
         if(!browser.qualifySaveAction(report))return false;
         if(!check(preset.getNumItems()==browser.count(),"Header catalog after save"))return false;
+        if(!check(preset.getSelectedId()>0&&browser.presetState(preset.getSelectedId()-1)==snapshot(),"Saved preset selected in header"))return false;
         browser.close();
         // Exercise real learn callbacks and an assignment completed before the UI timer.
         apply(initial);learn.setToggleState(true,juce::dontSendNotification);learn.onClick();
@@ -404,6 +420,69 @@ public:
         apply(initial);
         undoHistory.clear();redoHistory.clear();
         bankA=bankB=initial;preset.setSelectedId(0,juce::dontSendNotification);
+        return true;
+    }
+    bool qualifyMenus(const juce::File& dir,juce::String& report)
+    {
+        auto check=[&](bool ok,const char* msg){if(!ok)report+=juce::String(msg)+"\n";return ok;};
+        auto initial=snapshot();
+        const bool originalLanguage=p.french.load();
+        for(bool fr:{true,false})
+        {
+            p.french.store(fr);refreshLanguage();apply(initial);
+            p.performance.setBypass(false);p.performance.routes[0].store(-1);
+            for(bool mapped:{false,true})
+            {
+                if(mapped)
+                {
+                    handleMacroMenu(0,1);
+                    if(!check(p.performance.learnTarget.load()==0,"Context learn arm"))return false;
+                    p.performance.observe(2,71,82,p.channel.load());timerCallback();
+                    if(!check(p.performance.routes[0].load()==199&&!learn.getToggleState(),"Context learn completion"))return false;
+                    handleMacroMenu(0,1);
+                }
+                auto menu=macroMenu(0);
+                juce::PopupMenu::MenuItemIterator it(menu);
+                int rows=0,width=220;
+                while(it.next())
+                {
+                    const auto& item=it.getItem();++rows;
+                    int iw=0,ih=0;motionLook.getIdealPopupMenuItemSize(item.text,false,30,iw,ih);
+                    width=juce::jmax(width,iw+16);
+                    if(!check(item.itemID==rows&&!item.text.isEmpty()&&!item.text.containsChar(0xfffd),"Menu labels / IDs"))return false;
+                    if(!check(item.isEnabled==(rows==1||mapped),"Menu enabled state"))return false;
+                }
+                if(!check(rows==3,"Menu count"))return false;
+                juce::Image image(juce::Image::ARGB,width,rows*30+8,true);
+                juce::Graphics g(image);
+                g.fillAll(motionLook.findColour(juce::PopupMenu::backgroundColourId));
+                juce::PopupMenu::MenuItemIterator render(menu);
+                int y=4;
+                while(render.next())
+                {
+                    const auto& item=render.getItem();
+                    motionLook.drawPopupMenuItem(g,{4,y,width-8,30},false,item.isEnabled,item.itemID==1,false,false,item.text,{},nullptr,nullptr);
+                    y+=30;
+                }
+                auto file=dir.getChildFile(juce::String("menu-")+(fr?"fr":"en")+(mapped?"-mapped.png":"-unmapped.png"));
+                juce::FileOutputStream stream(file);juce::PNGImageFormat png;
+                if(!check(stream.openedOk()&&png.writeImageToStream(image,stream),"Menu item render PNG"))return false;
+                if(mapped)
+                {
+                    handleMacroMenu(0,3);
+                    if(!check(p.performance.learnTarget.load()==-1&&!learn.getToggleState()&&p.performance.routes[0].load()==199,"Context cancel preserves assignment"))return false;
+                    handleMacroMenu(0,2);
+                    if(!check(p.performance.routes[0].load()==-1,"Context clear"))return false;
+                }
+            }
+            p.performance.setBypass(true);auto disabled=macroMenu(0);
+            juce::PopupMenu::MenuItemIterator it(disabled);
+            if(!check(it.next()&&!it.getItem().isEnabled,"Bypass disables learn"))return false;
+            handleMacroMenu(0,1);
+            if(!check(p.performance.learnTarget.load()==-1,"Bypass guards learn action"))return false;
+        }
+        apply(initial);p.french.store(originalLanguage);refreshLanguage();
+        undoHistory.clear();redoHistory.clear();
         return true;
     }
     bool qualifyUI(int w,int h,bool fr,bool library,juce::String& report,int scaleChoice=100)
@@ -535,7 +614,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.9",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.10",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -620,13 +699,45 @@ private:
     using Snapshot=MotionSnapshot;
     Snapshot snapshot() const {Snapshot v;v.values=p.performance.snapshot();for(int i=0;i<4;++i)v.routes[i]=p.performance.routes[i].load();v.channel=p.channel.load();v.bypass=p.performance.bypass.load();return v;}
     void apply(Snapshot v){v.sanitize();p.performance.learnTarget.store(-1);learn.setToggleState(false,juce::dontSendNotification);if(p.channel.exchange(v.channel)!=v.channel){p.keys.reset();p.panicRequested.store(true);p.performance.dirty.fetch_or(15u);}p.performance.setBypass(v.bypass);for(int i=0;i<4;++i)p.performance.routes[i].store(v.routes[i]);p.performance.apply(v.values);}
+    juce::PopupMenu macroMenu(int i)
+    {
+        juce::PopupMenu menu;
+        menu.setLookAndFeel(&motionLook);
+        if(i<0||i>=4)return menu;
+        menu.addItem(1,tr(u8"Apprendre / r\u00e9assigner CC","Learn / reassign CC"),!p.performance.bypass.load());
+        menu.addItem(2,tr("Effacer cette assignation","Clear this assignment"),p.performance.routes[i].load()>=0);
+        menu.addItem(3,tr("Annuler l'apprentissage","Cancel learning"),p.performance.learnTarget.load()>=0||learn.getToggleState());
+        return menu;
+    }
+    void handleMacroMenu(int i,int result)
+    {
+        if(i<0||i>=4)return;
+        if(result==1&&!p.performance.bypass.load())
+        {
+            remember();learn.setToggleState(true,juce::dontSendNotification);
+            seenLearn=p.performance.learnSerial.load();p.performance.learnTarget.store(i);
+        }
+        else if(result==2&&p.performance.routes[i].load()>=0)
+        {
+            remember();p.performance.routes[i].store(-1);p.performance.learnTarget.store(-1);
+            learn.setToggleState(false,juce::dontSendNotification);
+        }
+        else if(result==3)
+        {
+            p.performance.learnTarget.store(-1);
+            learn.setToggleState(false,juce::dontSendNotification);
+        }
+        repaint();
+    }
     void mouseDown(const juce::MouseEvent& e) override
     {
         if(!e.mods.isPopupMenu())return;
-        for(int i=0;i<4;++i)if(e.originalComponent==&macros[(size_t)i]){
-            juce::PopupMenu menu;menu.addItem(1,tr(u8"Apprendre / r\u00e9assigner CC","Learn / reassign CC"),!p.performance.bypass.load());menu.addItem(2,tr("Effacer cette assignation","Clear this assignment"),p.performance.routes[i].load()>=0);
+        for(int i=0;i<4;++i)if(e.originalComponent==&macros[(size_t)i])
+        {
+            auto menu=macroMenu(i);
             juce::Component::SafePointer<MotionEditor> safe(this);
-            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&macros[(size_t)i]),[safe,i](int result){if(safe==nullptr)return;if(result==1&&!safe->p.performance.bypass.load()){safe->remember();safe->learn.setToggleState(true,juce::dontSendNotification);safe->seenLearn=safe->p.performance.learnSerial.load();safe->p.performance.learnTarget.store(i);}else if(result==2){safe->remember();safe->p.performance.routes[i].store(-1);safe->p.performance.learnTarget.store(-1);safe->learn.setToggleState(false,juce::dontSendNotification);}});break;
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&macros[(size_t)i]),[safe,i](int result){if(safe!=nullptr)safe->handleMacroMenu(i,result);});
+            break;
         }
     }
     void remember()
@@ -734,6 +845,7 @@ private:
         g.setColour(juce::Colour(0xff34414d));g.drawRoundedRectangle(r.toFloat().reduced(0.5f),6,1);
     }
     MotionLook motionLook;
+    juce::TooltipWindow tooltips{this,600};
     MotionProcessor& p; int active=0;
     std::array<juce::TextButton,7> tabs;
     MotionKeyboard keyboard;

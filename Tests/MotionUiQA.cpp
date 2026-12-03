@@ -62,6 +62,7 @@ int main(int argc,char** argv)
     if(!headerDirectory.deleteRecursively())return 17;
     MotionProcessor captureProcessor;
     MotionEditor editor(captureProcessor);
+    if(!editor.qualifyMenus(dir,workflowReport)){std::cerr<<workflowReport.toStdString();return 18;}
     auto isolated=dir.getChildFile("test-presets-"+juce::Uuid().toString());
     {
         MotionPresetBrowser storage(isolated);
@@ -86,6 +87,6 @@ int main(int argc,char** argv)
         if(!png.writeImageToStream(image,stream))return 5;
         ++total;
     }
-    std::cout<<"Native child geometry checks and PNG captures: "<<total<<"\n";
+    std::cout<<"Native child geometry checks and PNG captures: "<<total<<"; plus 4 context-menu item-render images\n";
     return total==24?0:6;
 }
