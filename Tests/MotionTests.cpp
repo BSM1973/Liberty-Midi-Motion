@@ -1,4 +1,5 @@
 #include "MidiFoundation.h"
+#include "PerformanceState.h"
 int main()
 {
     MidiFoundation m;
@@ -9,5 +10,21 @@ int main()
     if (m.lastNote.load() != 60 || m.lastVelocity.load() != 100) return 3;
     m.observe(127, 1); m.forwarded();
     if (m.lastNote.load() != 127 || m.lastVelocity.load() != 1) return 4;
+    PerformanceState p;
+    if(p.snapshot()!=PerformanceState::defaults||p.takeDirty()!=0) return 5;
+    p.set(0,200); if(p.values[0].load()!=127||p.takeDirty()!=1) return 6;
+    p.learnTarget.store(1);p.observe(3,74,90,1);
+    if(p.routes[1].load()!=330||p.values[1].load()!=90||p.takeDirty()!=2) return 7;
+    p.observe(2,74,22,1); if(p.values[1].load()!=90) return 8;
+    p.learnTarget.store(2);p.observe(3,74,44,1);
+    if(p.routes[1].load()!=-1||p.routes[2].load()!=330||p.takeDirty()!=4) return 9;
+    p.setBypass(true);p.observe(3,74,10,1);p.set(2,60);
+    if(p.takeDirty()!=0||p.values[2].load()!=60) return 10;
+    p.setBypass(false);if(p.takeDirty()!=15) return 11;
+    p.learnTarget.store(0);p.observe(1,20,50,1);
+    if(p.values[0].load()!=50||p.takeDirty()!=0) return 12;
+    p.learnTarget.store(3);p.observe(1,123,0,1);
+    if(p.learnTarget.load()!=3||p.routes[3].load()!=-1) return 13;
+    p.apply({1,2,3,4}); if(p.snapshot()!=PerformanceState::Values{1,2,3,4}||p.takeDirty()!=15) return 14;
     return 0;
 }
