@@ -149,10 +149,15 @@ public:
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff65717b),cx,cy-r,juce::Colour(0xff17212b),cx,cy+r,false));
         g.fillEllipse(face.reduced(4));
         for(int i=0;i<36;++i){const float a=juce::MathConstants<float>::twoPi*i/36.0f;g.setColour(juce::Colour(0xff080e14).withAlpha(.7f));g.drawLine(cx+std::sin(a)*(r-3),cy-std::cos(a)*(r-3),cx+std::sin(a)*(r-6),cy-std::cos(a)*(r-6),1);}
+        const auto inner=face.reduced(r*.28f);
+        juce::ColourGradient metal(juce::Colour(0xff9aa6b0),cx-r*.4f,cy-r*.4f,juce::Colour(0xff15202b),cx+r*.55f,cy+r*.55f,false);
+        metal.addColour(.30,juce::Colour(0xff586775));metal.addColour(.55,juce::Colour(0xff283642));metal.addColour(.73,juce::Colour(0xff65727c));
+        g.setGradientFill(metal);g.fillEllipse(inner);
+        g.setColour(juce::Colour(0xff080e14));g.drawEllipse(inner,1.1f);
         g.setColour(juce::Colour(0xff34414d));g.drawEllipse(face.reduced(4),1);
         const auto accent=slider.findColour(juce::Slider::rotarySliderFillColourId);
         juce::Path arc;arc.addCentredArc(cx,cy,r,r,0,start,start+(end-start)*pos,true);
-        g.setColour(accent);g.strokePath(arc,juce::PathStrokeType(2));
+        g.setColour(accent);g.setColour(accent.withAlpha(.18f));g.strokePath(arc,juce::PathStrokeType(5));g.setColour(accent);g.strokePath(arc,juce::PathStrokeType(2));
         const float angle=start+(end-start)*pos;
         g.drawLine(cx+std::sin(angle)*r*.35f,cy-std::cos(angle)*r*.35f,cx+std::sin(angle)*r*.72f,cy-std::cos(angle)*r*.72f,2);
     }
@@ -161,8 +166,44 @@ public:
         if(style!=juce::Slider::LinearVertical){LookAndFeel_V4::drawLinearSlider(g,x,y,w,h,pos,min,max,style,slider);return;}
         juce::Rectangle<float> r((float)x,(float)y,(float)w,(float)h);
         g.setColour(juce::Colour(0xff080e14));g.fillRoundedRectangle(r,4);
-        for(int yy=y+4;yy<y+h-2;yy+=5){g.setColour(juce::Colour(0xff34414d));g.drawHorizontalLine(yy,x+3.0f,x+w-3.0f);}
+        auto roller=r.reduced(2,3);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff121a22),roller.getX(),0,juce::Colour(0xff42515f),roller.getCentreX(),0,false));
+        g.fillRoundedRectangle(roller,3);
+        for(int yy=y+4;yy<y+h-2;yy+=5)
+        {
+            g.setColour(juce::Colour(0xff65717e).withAlpha(.5f));g.drawHorizontalLine(yy,x+3.0f,x+w-3.0f);
+            g.setColour(juce::Colour(0xff080e14));g.drawHorizontalLine(yy+1,x+3.0f,x+w-3.0f);
+        }
         g.setColour(slider.findColour(juce::Slider::trackColourId));g.fillRoundedRectangle((float)x+2,juce::jlimit((float)y,(float)(y+h-3),pos-1.5f),(float)juce::jmax(1,w-4),3,1);
+    }
+};
+class MotionKeyboard final : public juce::MidiKeyboardComponent
+{
+public:
+    using MidiKeyboardComponent::MidiKeyboardComponent;
+    void drawWhiteNote(int note,juce::Graphics& g,juce::Rectangle<float> r,bool down,bool over,juce::Colour line,juce::Colour text) override
+    {
+        const auto top=juce::Colour(down?0xff32c5d5:over?0xffd0f0f3:0xfff5f7f8);
+        const auto bottom=juce::Colour(down?0xff167986:0xffaeb9c4);
+        g.setGradientFill(juce::ColourGradient(top,r.getX(),r.getY(),bottom,r.getX(),r.getBottom(),false));
+        g.fillRect(r);
+        g.setColour(line);g.drawRect(r,0.65f);
+        g.setColour(juce::Colours::white.withAlpha(.28f));g.drawLine(r.getX()+1,r.getY()+2,r.getX()+1,r.getBottom()-2,1);
+        g.setColour(juce::Colour(0xff6d7780));g.drawLine(r.getX()+1,r.getBottom()-2,r.getRight()-1,r.getBottom()-2,1);
+        const auto label=getWhiteNoteText(note);
+        if(label.isNotEmpty())
+        {
+            g.setColour(text);g.setFont(juce::jlimit(9.0f,13.0f,r.getWidth()*.7f));
+            g.drawFittedText(label,r.toNearestInt().reduced(1).removeFromBottom(15),juce::Justification::centred,1);
+        }
+    }
+    void drawBlackNote(int,juce::Graphics& g,juce::Rectangle<float> r,bool down,bool over,juce::Colour) override
+    {
+        g.setColour(juce::Colours::black.withAlpha(.7f));g.fillRoundedRectangle(r,1.8f);
+        auto face=r.reduced(.8f,1.0f).withTrimmedBottom(3);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(down?0xff32c5d5:over?0xff526575:0xff3c4855),face.getX(),face.getY(),juce::Colour(down?0xff0f5a67:0xff080c11),face.getRight(),face.getBottom(),false));
+        g.fillRoundedRectangle(face,1.5f);
+        g.setColour(juce::Colour(0xff7c8994).withAlpha(.35f));g.drawLine(face.getX()+1,face.getY()+1,face.getX()+1,face.getBottom()-2,1);
     }
 };
 class MotionEditor final : public juce::AudioProcessorEditor, private juce::Timer
@@ -299,6 +340,29 @@ public:
         applyScale(); startTimerHz(20);
     }
     ~MotionEditor() override {stopTimer();for(auto& m:macros)m.removeMouseListener(this);setLookAndFeel(nullptr);}
+    bool qualifyWorkflow(juce::String& report)
+    {
+        auto check=[&](bool ok,const char* label){if(!ok)report+=juce::String(label)+"\n";return ok;};
+        const auto initial=snapshot();
+        if(!check(browser.count()>=4,"Factory catalog"))return false;
+        selectPreset(2);auto a=snapshot();
+        if(!check(a==browser.presetState(1),"Header load"))return false;
+        historyStep(undoHistory,redoHistory);
+        if(!check(snapshot()==initial,"Undo preset"))return false;
+        historyStep(redoHistory,undoHistory);
+        if(!check(snapshot()==a,"Redo preset"))return false;
+        switchBank(true);
+        if(!check(snapshot()==initial,"Initial B bank"))return false;
+        selectPreset(3);const auto bb=snapshot();
+        switchBank(false);
+        if(!check(snapshot()==a,"Restore A bank"))return false;
+        switchBank(true);
+        if(!check(snapshot()==bb,"Restore B bank"))return false;
+        switchBank(false);apply(initial);
+        undoHistory.clear();redoHistory.clear();
+        bankA=bankB=initial;preset.setSelectedId(0,juce::dontSendNotification);
+        return true;
+    }
     bool qualifyUI(int w,int h,bool fr,bool library,juce::String& report)
     {
         p.french.store(fr);refreshLanguage();setSize(w,h);
@@ -335,8 +399,8 @@ public:
         macroArea.removeFromTop(16); macroArea.removeFromBottom(27);
         const int mw=macroArea.getWidth()/4;
         for(auto& m:macros) m.setBounds(macroArea.removeFromLeft(mw).reduced(2));
-        auto wheels = foot.removeFromLeft(60); wheels.removeFromBottom(17);
-        pitchWheel.setBounds(wheels.removeFromLeft(30).reduced(4,1));
+        auto wheels = foot.removeFromLeft(wheelAreaWidth()); wheels.removeFromBottom(17);
+        pitchWheel.setBounds(wheels.removeFromLeft(wheels.getWidth()/2).reduced(4,1));
         modWheel.setBounds(wheels.reduced(4,1));
         auto keyArea = foot.reduced(5,2);
         keyboard.setBounds(keyArea);
@@ -363,7 +427,14 @@ public:
         g.setColour(juce::Colour(0xffb7a16e)); g.setFont(10.0f);
         g.drawFittedText("LIBERTY MUSIC SOFTWARE",brand.removeFromTop(13),juce::Justification::centredLeft,1);
         g.setColour(juce::Colour(0xffeffcfd)); g.setFont(juce::jlimit(15.0f,28.0f,headerHeight()*.37f));
-        g.drawFittedText("LIBERTY MIDI MOTION",brand.removeFromTop(juce::jlimit(23,32,headerHeight()/2-5)),juce::Justification::centredLeft,1);
+        auto title=brand.removeFromTop(juce::jlimit(23,32,headerHeight()/2-5));
+        auto font=g.getCurrentFont();
+        while(font.getHeight()>10.0f&&font.getStringWidthFloat("LIBERTY MIDI MOTION")>title.getWidth())font.setHeight(font.getHeight()-.5f);
+        g.setFont(font);
+        const int first=juce::roundToInt(font.getStringWidthFloat("LIBERTY "));
+        g.drawText("LIBERTY",title.removeFromLeft(juce::jmin(first,title.getWidth())),juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xff32c5d5));g.drawFittedText("MIDI MOTION",title,juce::Justification::centredLeft,1);
+        g.setColour(juce::Colour(0xffaebdc9));
         g.setFont(10.0f);
         g.drawFittedText(tr(u8"MOTEUR MIDI CR\u00c9ATIF","CREATIVE MIDI PERFORMANCE ENGINE"),brand,juce::Justification::centredLeft,1);
         auto info=top.removeFromBottom(15);
@@ -405,7 +476,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.6",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.7",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -426,8 +497,8 @@ public:
             g.setColour(juce::Colour(0xff69e4e8));g.setFont(12.0f);
             g.drawFittedText(juce::String((v*100+63)/127)+"%",cell,juce::Justification::centred,1);
         }
-        auto wheels=foot.removeFromLeft(60).removeFromBottom(17);
-        g.drawFittedText("PITCH",wheels.removeFromLeft(30),juce::Justification::centred,1);
+        auto wheels=foot.removeFromLeft(wheelAreaWidth()).removeFromBottom(17);
+        g.drawFittedText("PITCH",wheels.removeFromLeft(wheels.getWidth()/2),juce::Justification::centred,1);
         g.drawFittedText("MOD",wheels,juce::Justification::centred,1);
         r.removeFromBottom(8); panel(g,r); g.setFont(22.0f);
         g.setColour(juce::Colour(0xffeffcfd)); g.drawText(tabName(active),r.reduced(18).removeFromTop(34),juce::Justification::centredLeft);
@@ -546,6 +617,7 @@ private:
         }
         setSize(w,h);
     }
+    int wheelAreaWidth() const {return juce::jlimit(66,104,getWidth()*7/100);}
     int headerHeight() const {return juce::jlimit(60,90,getHeight()*60/750);}
     int navHeight() const {return juce::jlimit(42,63,getHeight()*42/750);}
     int footerHeight() const {return juce::jlimit(128,192,getHeight()*128/750);}
@@ -591,7 +663,7 @@ private:
     MotionLook motionLook;
     MotionProcessor& p; int active=0;
     std::array<juce::TextButton,7> tabs;
-    juce::MidiKeyboardComponent keyboard;
+    MotionKeyboard keyboard;
     juce::Slider pitchWheel, modWheel;
     juce::ComboBox channelBox, language, preset, scale;
     juce::TextButton panic, learn, prev, next, undo, redo, compareA, compareB, bypass, clearLearn;

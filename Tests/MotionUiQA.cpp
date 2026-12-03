@@ -54,6 +54,14 @@ int main(int argc,char** argv)
     if(macros!=4)return 13;
     MotionProcessor visualProcessor;
     MotionEditor editor(visualProcessor);
+    juce::String workflowReport;
+    if(!editor.qualifyWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 14;}
+    auto isolated=dir.getChildFile("test-presets-"+juce::Uuid().toString());
+    {
+        MotionPresetBrowser storage(isolated);
+        if(!storage.qualifyStorage(workflowReport)){std::cerr<<workflowReport.toStdString();return 15;}
+    }
+    if(!isolated.deleteRecursively())return 16;
     const int widths[]={900,1200,1500,1800,1280,850};
     const int heights[]={562,750,937,1125,720,530};
     const char* labels[]={"75","100","125","150","13inch-model","minimum"};

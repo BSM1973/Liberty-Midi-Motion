@@ -16,9 +16,34 @@ public:
     juce::String presetName(int i) const {return i>=0&&i<count()?entries[(size_t)i].name:juce::String();}
     juce::String presetId(int i) const {return i>=0&&i<count()?entries[(size_t)i].id:juce::String();}
     MotionSnapshot presetState(int i) const {return i>=0&&i<count()?entries[(size_t)i].state:MotionSnapshot{};}
+    bool qualifyStorage(juce::String& report)
+    {
+        if(isolatedDirectory==juce::File()){report+="Test directory required";return false;}
+        open();
+        const int initial=count();
+        MotionSnapshot sample;sample.values={20,40,60,80};sample.channel=5;sample.routes={20,-1,74,-1};
+        capture=[sample]{return sample;};
+        name.setText("QA isolated preset",false);saveUser();
+        if(count()!=initial+1){report+="User save";return false;}
+        search.setText("QA isolated preset",false);refresh();
+        if(visible.size()!=1||!selected()||selected()->state!=sample){report+="Search / reload";return false;}
+        favorite.onClick();
+        filter.setSelectedId(2,juce::dontSendNotification);refresh();
+        if(visible.size()!=1){report+="Favorite filter";return false;}
+        const auto id=selected()->id;
+        open();
+        if(!favorites.contains(id)||visible.size()!=1){report+="Favorite persistence";return false;}
+        bool loaded=false;
+        load=[&](int i){loaded=presetState(i)==sample;};
+        loadSelection();load={};
+        if(!loaded){report+="Browser load";return false;}
+        search.setText("nonexistent QA entry",false);refresh();
+        if(!visible.empty()||loadButton.isEnabled()){report+="Empty result";return false;}
+        return true;
+    }
     bool qualify(juce::String& report) const {return motionCheckChildren(*this,report)&&motionCheckButtonText(*this,report);}
     std::function<void()> close;
-    MotionPresetBrowser()
+    explicit MotionPresetBrowser(juce::File testDirectory=juce::File()) : isolatedDirectory(std::move(testDirectory))
     {
         entries={{"factory1","Init","Init",{}},{"factory2","Neon Cascade","Arpeggios",{{90,40,75,24}}},
                  {"factory3","Glass Steps","Bass Sequences",{{72,86,42,55}}},
@@ -85,6 +110,8 @@ public:
         search.setTextToShowWhenEmpty(tr("Rechercher un preset","Search presets"),juce::Colours::grey);
         name.setTextToShowWhenEmpty(tr("Nom du preset","Preset name"),juce::Colours::grey);
         loadButton.setButtonText(tr("CHARGER","LOAD"));save.setButtonText(tr("ENREGISTRER","SAVE"));
+        loadButton.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff14545e));
+        save.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff202c38));
         closeButton.setButtonText("X");refresh();
     }
     void resized() override
@@ -146,8 +173,9 @@ public:
     }
 private:
     juce::String tr(const char* fr,const char* en) const {return juce::String::fromUTF8(french?fr:en);}
-    static juce::File directory()
+    juce::File directory() const
     {
+        if(isolatedDirectory!=juce::File())return isolatedDirectory;
         return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
             .getChildFile("Liberty Music Software").getChildFile("MIDI Motion").getChildFile("Presets");
     }
@@ -211,6 +239,7 @@ private:
     {
         auto* e=selected();loadButton.setEnabled(e!=nullptr);favorite.setEnabled(e!=nullptr);
         favorite.setButtonText(e&&favorites.contains(e->id)?tr("Retirer","Remove"):tr("Favori","Favorite"));
+        favorite.setToggleState(e&&favorites.contains(e->id),juce::dontSendNotification);
         juce::String v;
         if(e){v=e->name+"\n"+categoryLabel(e->category)+"\n\n"+tr("Macros MIDI","MIDI macros")+"\n";
             for(int i=0;i<4;++i)v+="CC "+juce::String(20+i)+" : "+juce::String(e->state.values[i])+"\n";
@@ -248,6 +277,7 @@ private:
         }
         void selectedRowsChanged(int) override {owner.refresh();}
     };
+    juce::File isolatedDirectory;
     bool french=true;
     std::vector<Entry> entries;
     std::vector<int> visible;
