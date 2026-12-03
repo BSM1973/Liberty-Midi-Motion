@@ -733,6 +733,109 @@ int main(int argc,char** argv)
         for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOn())return 237;if(m.isNoteOff()){if(sounding!=m.getNoteNumber())return 238;sounding=-1;}}
         if(sounding>=0||unit->retainedKeys.load()!=0)return 239;
     }
+    std::cerr<<"[NativeGeometry] ARP fractional grid across all twelve divisions"<<std::endl;
+    juce::String arpFractional="buffer,division_index,swing,bpm,expected_on,actual_on,actual_off,max_error_samples\n";
+    for(int buffer:{32,127})for(int rate=0;rate<12;++rate)for(int swing:{0,25})
+    {
+        constexpr int sr=48000,duration=sr*3;const double bpm=137.13,perSample=bpm/(60.0*sr),dq=MotionArpSettings::quarters[rate];
+        auto unit=std::make_unique<MotionArpEngine>();unit->prepare();
+        MotionArpSettings a{true,rate,1,0,50};a.repeat=4;a.swing=swing;
+        std::vector<int> expected;
+        auto gridQ=[&](int g){return (g+(g%2?swing/100.0:0.0))*dq;};
+        for(int g=0;gridQ(g)/perSample<duration;++g)for(int r=0;r<4;++r)
+        {
+            const double q=gridQ(g)+(gridQ(g+1)-gridQ(g))*r/4.0;const int n=(int)std::ceil((q-1e-9)/perSample);
+            if(n<duration)expected.push_back(std::max(0,n));
+        }
+        juce::MidiBuffer ev;ev.ensureSize(65536);int on=0,off=0,maxError=0;bool sounding=false;
+        for(int t=0;t<duration;t+=buffer)
+        {
+            const int size=std::min(buffer,duration-t);ev.clear();
+            if(t==0)ev.addEvent(juce::MidiMessage::noteOn(3,60,(juce::uint8)100),0);
+            unit->process(ev,size,sr,bpm,t*perSample,a,false,false,MotionArpPattern::factory(0),4,0);
+            for(auto event:ev)
+            {
+                const auto m=event.getMessage();if(!m.isNoteOnOrOff())continue;
+                if(event.samplePosition<0||event.samplePosition>=size||m.getChannel()!=3||m.getNoteNumber()!=60)return 240;
+                if(m.isNoteOn())
+                {
+                    if(sounding||on>=(int)expected.size()){std::cerr<<"ARP fractional extra onset "<<buffer<<" "<<rate<<" "<<swing<<" at "<<t+event.samplePosition<<std::endl;return 241;}
+                    const int error=std::abs(t+event.samplePosition-expected[on]);maxError=std::max(maxError,error);
+                    if(error>1){std::cerr<<"ARP fractional onset "<<buffer<<" "<<rate<<" "<<swing<<" index "<<on<<" expected "<<expected[on]<<" actual "<<t+event.samplePosition<<std::endl;return 242;}
+                    sounding=true;++on;
+                }
+                else{if(!sounding)return 243;sounding=false;++off;}
+            }
+        }
+        ev.clear();ev.addEvent(juce::MidiMessage::noteOff(3,60),0);unit->process(ev,buffer,sr,bpm,duration*perSample,a,false,false,MotionArpPattern::factory(0),4,0);
+        for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOn())return 244;if(m.isNoteOff()){if(!sounding)return 245;sounding=false;++off;}}
+        if(on!=(int)expected.size()||off!=on||sounding||unit->heldKeys.load()!=0){std::cerr<<"ARP fractional counts "<<buffer<<" "<<rate<<" "<<swing<<" expected "<<expected.size()<<" on "<<on<<" off "<<off<<std::endl;return 246;}
+        arpFractional+=juce::String(buffer)+","+juce::String(rate)+","+juce::String(swing)+","+juce::String(bpm,2)+","+juce::String((int)expected.size())+","+juce::String(on)+","+juce::String(off)+","+juce::String(maxError)+"\n";
+    }
+    if(!dir.getChildFile("arp-fractional-grid.csv").replaceWithText(arpFractional))return 247;
+    std::cerr<<"[NativeGeometry] SEQ piecewise tempo and gate precision"<<std::endl;
+    juce::String tempoReport="buffer,swing,division,tempo_changes,expected_on,actual_on,actual_off,max_error_samples\n";
+    for(int buffer:{32,64,127})for(int swing:{0,25})for(int rate:{2,3})
+    {
+        constexpr int sr=48000;
+        const int segment=buffer*113,duration=segment*6;
+        constexpr double tempos[]={120.0,137.13,60.0,199.99,90.5,120.0};
+        std::array<double,7> starts{};for(int i=0;i<6;++i)starts[i+1]=starts[i]+segment*tempos[i]/(60.0*sr);
+        const double dq=1.0/(1<<rate);
+        auto gridQ=[&](int g){return (g+(g%2?swing/100.0:0.0))*dq;};
+        std::vector<int> expected;
+        for(int g=0;gridQ(g)<starts.back();++g)for(int r=0;r<4;++r)
+        {
+            const double q=gridQ(g)+(gridQ(g+1)-gridQ(g))*r/4.0;if(q>=starts.back())continue;
+            int k=0;while(k<5&&q>=starts[k+1])++k;
+            const int at=k*segment+std::max(0,(int)std::ceil((q-starts[k]-1e-9)/(tempos[k]/(60.0*sr))));
+            if(at<duration)expected.push_back(at);
+        }
+        auto unit=std::make_unique<MotionSeqEngine>();unit->prepare();
+        MotionSeqSettings v;v.enabled=true;v.rate=rate;v.swing=swing;for(auto& x:v.steps){x.ratchet=4;x.gate=40;}
+        juce::MidiBuffer ev;ev.ensureSize(65536);int on=0,off=0,maxError=0;bool sounding=false;
+        for(int t=0;t<duration;t+=buffer)
+        {
+            int k=t/segment;const double q=starts[k]+(t-k*segment)*tempos[k]/(60.0*sr);ev.clear();if(t==0)ev.addEvent(juce::MidiMessage::noteOn(2,62,(juce::uint8)100),0);
+            unit->process(ev,buffer,sr,tempos[k],q,v,false,false,4,0);
+            for(auto event:ev){const auto m=event.getMessage();if(!m.isNoteOnOrOff())continue;
+                if(event.samplePosition<0||event.samplePosition>=buffer||m.getChannel()!=2||m.getNoteNumber()!=62)return 248;
+                if(m.isNoteOn()){if(sounding||on>=(int)expected.size())return 249;const int error=std::abs(t+event.samplePosition-expected[on]);maxError=std::max(maxError,error);if(error>1){std::cerr<<"SEQ tempo onset "<<buffer<<" "<<swing<<" "<<rate<<" expected "<<expected[on]<<" actual "<<t+event.samplePosition<<std::endl;return 250;}sounding=true;++on;}
+                else{if(!sounding)return 251;sounding=false;++off;}}
+        }
+        ev.clear();ev.addEvent(juce::MidiMessage::noteOff(2,62),0);unit->process(ev,buffer,sr,tempos[5],starts.back(),v,false,false,4,0);
+        for(auto event:ev){if(event.getMessage().isNoteOn())return 252;if(event.getMessage().isNoteOff()){if(!sounding)return 253;sounding=false;++off;}}
+        if(on!=(int)expected.size()||off!=on||sounding||unit->retainedKeys.load()!=0){std::cerr<<"SEQ tempo counts "<<buffer<<" "<<swing<<" "<<rate<<" expected "<<expected.size()<<" on "<<on<<" off "<<off<<std::endl;return 254;}
+        tempoReport+=juce::String(buffer)+","+juce::String(swing)+","+juce::String(1<<(rate+2))+",5,"+juce::String((int)expected.size())+","+juce::String(on)+","+juce::String(off)+","+juce::String(maxError)+"\n";
+    }
+    if(!dir.getChildFile("seq-tempo-transitions.csv").replaceWithText(tempoReport))return 255;
+    {
+        auto unit=std::make_unique<MotionSeqEngine>();unit->prepare();MotionSeqSettings v;v.enabled=true;for(auto& x:v.steps){x.ratchet=4;x.gate=100;}
+        juce::MidiBuffer ev;ev.addEvent(juce::MidiMessage::controllerEvent(2,64,127),0);ev.addEvent(juce::MidiMessage::noteOn(2,60,(juce::uint8)100),0);ev.addEvent(juce::MidiMessage::noteOff(2,60),20);
+        unit->process(ev,500,48000,120,0,v,false,false,4,0);if(unit->retainedKeys.load()!=1)return 256;
+        ev.clear();unit->process(ev,2000,48000,60,500.0/24000,v,false,false,4,0);for(auto event:ev)if(event.getMessage().isNoteOnOrOff())return 257;
+        ev.clear();unit->process(ev,100,48000,60,1500.0/24000,v,false,false,4,0);
+        int ons=0,offs=0;for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOnOrOff()&&event.samplePosition!=0)return 258;if(m.isNoteOn())++ons;if(m.isNoteOff())++offs;}if(ons!=1||offs!=1)return 259;
+        ev.clear();ev.addEvent(juce::MidiMessage::controllerEvent(2,64,0),17);unit->process(ev,100,48000,60,1500.0/24000+100.0/48000,v,false,false,4,0);
+        offs=0;for(auto event:ev){if(event.getMessage().isNoteOn())return 260;if(event.getMessage().isNoteOff()){if(event.samplePosition!=17)return 261;++offs;}}if(offs!=1||unit->retainedKeys.load()!=0)return 262;
+    }
+    std::cerr<<"[NativeGeometry] processor ARP SEQ BYPASS transitions"<<std::endl;
+    for(int channel:{1,8,16})for(bool startArp:{false,true})
+    {
+        auto proc=std::make_unique<MotionProcessor>();proc->prepareToPlay(48000,6000);proc->setSync({true,12000,44,16});
+        MotionArpSettings arp{startArp,4,1,0,100};MotionSeqSettings seq;seq.enabled=!startArp;for(auto& step:seq.steps){step.pitch=7;step.gate=100;}
+        proc->setArp(arp);proc->setSeq(seq);
+        juce::AudioBuffer<float> audio(1,6000);juce::MidiBuffer ev;
+        ev.addEvent(juce::MidiMessage::controllerEvent(channel,64,127),0);ev.addEvent(juce::MidiMessage::noteOn(channel,60,(juce::uint8)100),0);
+        proc->processBlock(audio,ev);int on=0;for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOn()){if(m.getChannel()!=channel||m.getNoteNumber()!=(startArp?60:67))return 263;++on;}}if(on!=1)return 264;
+        arp.enabled=!startArp;seq.enabled=startArp;proc->setArp(arp);proc->setSeq(seq);
+        ev.clear();ev.addEvent(juce::MidiMessage::controllerEvent(channel,64,127),0);ev.addEvent(juce::MidiMessage::noteOn(channel,62,(juce::uint8)100),0);proc->processBlock(audio,ev);
+        on=0;for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOn()){if(m.getChannel()!=channel||m.getNoteNumber()!=(startArp?69:62))return 265;++on;}}if(on!=1)return 266;
+        if(startArp?proc->arpEngine.heldKeys.load()!=0:proc->seqEngine.retainedKeys.load()!=0)return 267;
+        proc->performance.setBypass(true);ev.clear();proc->processBlock(audio,ev);for(auto event:ev)if(event.getMessage().isNoteOn())return 268;
+        if(proc->arpEngine.heldKeys.load()!=0||proc->seqEngine.retainedKeys.load()!=0||proc->globalEngine.allocatedVoices()!=0)return 269;
+        proc->performance.setBypass(false);ev.clear();proc->processBlock(audio,ev);for(auto event:ev)if(event.getMessage().isNoteOn())return 270;
+    }
     std::cerr<<"[NativeGeometry] SEQ 60-second combined endurance"<<std::endl;
     juce::String seqEndurance="buffer_samples,simulated_seconds,blocks,mean_us,max_us,over_budget,note_on,note_off,slot_switches,remaining_voices\n";
     for(int buffer:{32,64})

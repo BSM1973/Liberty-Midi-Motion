@@ -86,6 +86,7 @@ public:
         if(!keys&&playingNote<0&&!repeatsLeft&&midi.isEmpty()&&scratch.isEmpty())
         {finishBlock();heldRoot.store(-1,std::memory_order_relaxed);retainedKeys.store(0,std::memory_order_relaxed);cursor+=samples;return;}
         auto a=activePattern;double dq=1.0/(1<<a.rate);
+        if(continuous&&previousRate>=0&&(previousRate!=a.rate||previousSwing!=a.swing))repeatsLeft=0;
         auto gridQ=[&](std::int64_t g){return (g+(g%2!=0?a.swing/100.0:0.0))*dq;};
         auto gridAt=[&](double q){auto g=(std::int64_t)std::floor(q/dq)-1;while(gridQ(g)<q-1e-9)++g;return g;};
         // A grid event strictly after the previous last sample belongs to this block,

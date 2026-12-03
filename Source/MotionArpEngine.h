@@ -25,6 +25,8 @@ class MotionArpEngine
     MotionArpPattern previousPatternData;
     double lastBar=std::numeric_limits<double>::quiet_NaN();
     double previousBpm=0;
+    double previousEndQ=std::numeric_limits<double>::quiet_NaN(),previousLastQ=0;
+    int previousRate=-1,previousSwing=-1,previousRepeat=-1;
     juce::MidiBuffer scratch;
     void select(Key& k,bool value)
     {if(k.selected!=value){heldCount+=value?1:-1;k.selected=value;dirty=true;}}
@@ -139,7 +141,7 @@ public:
     std::array<std::atomic<unsigned>,32> visualSteps{};
     std::atomic<int> visualLength{16};
     MotionArpEngine()noexcept{clearVisual();}
-    void prepare(){scratch.ensureSize(65536);resetPending=prepared&&wasEnabled;prepared=true;previousBpm=0;}
+    void prepare(){scratch.ensureSize(65536);resetPending=prepared&&wasEnabled;prepared=true;previousBpm=0;previousEndQ=std::numeric_limits<double>::quiet_NaN();}
     void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,MotionArpSettings a,bool bypass,bool discontinuity,MotionArpPattern pattern={},double barQuarter=0,double barOrigin=0)
     {
         if(samples<=0)return;
@@ -148,7 +150,7 @@ public:
         scratch.clear();
         if(transition||discontinuity||resetPending)
         {
-            release(0);clear();clearVisual();playedNote.store(-1);playedStep.store(-1);previousPattern=-1;lastBar=std::numeric_limits<double>::quiet_NaN();playingPattern.store(-1);
+            release(0);clear();clearVisual();playedNote.store(-1);playedStep.store(-1);previousPattern=-1;lastBar=std::numeric_limits<double>::quiet_NaN();previousEndQ=std::numeric_limits<double>::quiet_NaN();playingPattern.store(-1);
             for(int ch=1;ch<=16;++ch){scratch.addEvent(juce::MidiMessage::allNotesOff(ch),0);scratch.addEvent(juce::MidiMessage::allSoundOff(ch),0);}
         }
         resetPending=false;wasEnabled=enabled;
@@ -169,11 +171,16 @@ public:
         // Grid positions are recomputed from musical phase, including odd-step swing.
         auto gridQ=[&](std::int64_t g){return (g+(g%2!=0?a.swing/100.0:0.0))*qStep;};
         auto intervalQ=[&](std::int64_t g){return (gridQ(g+1)-gridQ(g))/a.repeat;};
-        auto grid=(std::int64_t)std::floor(quarter/qStep)-1;int pulse=0;
+        constexpr double epsilon=1e-9;
+        const bool continuous=std::isfinite(previousEndQ)&&std::abs(quarter-previousEndQ)<=4*epsilon;
+        const bool sameGrid=previousRate==a.rate&&previousSwing==a.swing&&previousRepeat==a.repeat;
+        if(continuous&&!sameGrid)repeatCount=0;
+        const double firstQ=continuous&&heldCount&&sameGrid?previousLastQ+2*epsilon:quarter;
+        auto grid=(std::int64_t)std::floor(firstQ/qStep)-1;int pulse=0;
         auto eventQ=[&](){return gridQ(grid)+pulse*intervalQ(grid);};
         auto advance=[&](){if(++pulse>=a.repeat){pulse=0;++grid;}};
-        while(eventQ()<quarter-1e-9)advance();
-        auto nextPosition=[&](){return (int)std::clamp(std::ceil((eventQ()-quarter)/perSample-1e-7),0.0,(double)std::numeric_limits<int>::max());};
+        while(eventQ()<firstQ-epsilon)advance();
+        auto nextPosition=[&](){return (int)std::clamp(std::ceil((eventQ()-quarter-epsilon)/perSample),0.0,(double)std::numeric_limits<int>::max());};
         int next=nextPosition();
         auto it=midi.begin(),end=midi.end();
         int pos=0;
@@ -225,6 +232,7 @@ public:
             if(soundingCount)upcoming=std::min(upcoming,(int)std::clamp<std::int64_t>(offAt-cursor,0,samples));
             pos=std::max(pos+1,upcoming);
         }
+        previousEndQ=quarter+samples*perSample;previousLastQ=quarter+(samples-1)*perSample;previousRate=a.rate;previousSwing=a.swing;previousRepeat=a.repeat;
         heldKeys.store(heldCount);midi.swapWith(scratch);cursor+=samples;
     }
 };
