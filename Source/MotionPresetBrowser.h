@@ -16,7 +16,17 @@ public:
     juce::String presetName(int i) const {return i>=0&&i<count()?entries[(size_t)i].name:juce::String();}
     juce::String presetId(int i) const {return i>=0&&i<count()?entries[(size_t)i].id:juce::String();}
     MotionSnapshot presetState(int i) const {return i>=0&&i<count()?entries[(size_t)i].state:MotionSnapshot{};}
-    void focusSaveName(){name.grabKeyboardFocus();}
+    void focusSaveName(){if(name.isShowing())name.grabKeyboardFocus();}
+    bool qualifySaveAction(juce::String& report)
+    {
+        if(isolatedDirectory==juce::File()){report+="Isolated storage required";return false;}
+        const int before=count();
+        name.setText(juce::String::fromUTF8(u8"Pr\u00e9r\u00e9glage QA \u00e9tendu - nom utilisateur long avec accents et caract\u00e8res"),false);
+        save.onClick();
+        if(count()!=before+1||!selected()||!selected()->name.startsWith(juce::String::fromUTF8(u8"Pr\u00e9r\u00e9glage QA")))
+        {report+="Header save / accented user name";return false;}
+        return true;
+    }
     bool isFavorite(int i) const {return i>=0&&i<count()&&favorites.contains(entries[(size_t)i].id);}
     bool toggleFavorite(int i)
     {
@@ -58,7 +68,7 @@ public:
         if(!visible.empty()||loadButton.isEnabled()){report+="Empty result";return false;}
         return true;
     }
-    bool qualify(juce::String& report) const {return motionCheckChildren(*this,report)&&motionCheckButtonText(*this,report)&&motionCheckComboText(filter,report)&&detail.getHeight()>=64;}
+    bool qualify(juce::String& report) const {return motionCheckChildren(*this,report)&&motionCheckButtonText(*this,report)&&motionCheckComboText(filter,report)&&motionCheckComboOptions(filter,report)&&detail.getHeight()>=64;}
     std::function<void()> close;
     explicit MotionPresetBrowser(juce::File testDirectory=juce::File()) : isolatedDirectory(std::move(testDirectory))
     {
@@ -210,6 +220,7 @@ private:
         if(!dir.createDirectory().wasOk()||!dir.getChildFile(id+".motionpreset").replaceWithText(x.toString()))
         {status.setText(tr("Erreur de sauvegarde","Save failed"),juce::dontSendNotification);return;}
         name.clear();open();categories.selectRow(14);filter.setSelectedId(1,juce::dontSendNotification);search.clear();refresh();
+        for(int i=0;i<(int)visible.size();++i)if(entries[(size_t)visible[(size_t)i]].id==id){list.selectRow(i);break;}
         status.setText(tr(u8"Enregistr\u00e9","Saved"),juce::dontSendNotification);
     }
     Entry* selected(){const auto row=list.getSelectedRow();if(row<0||row>=(int)visible.size())return nullptr;const auto i=visible[(size_t)row];return i>=0&&i<(int)entries.size()?&entries[(size_t)i]:nullptr;}
@@ -259,7 +270,7 @@ private:
         if(e){v=e->name+"\n"+categoryLabel(e->category)+"\n\n"+tr("Macros MIDI","MIDI macros")+"\n";
             for(int i=0;i<4;++i)v+="CC "+juce::String(20+i)+" : "+juce::String(e->state.values[i])+"\n";
             v+="\nCH "+juce::String(e->state.channel);}
-        detail.setText({},juce::dontSendNotification);repaint();
+        detail.setText({},juce::dontSendNotification);detail.setTooltip(e?e->name:juce::String());repaint();
     }
     void loadSelection(){if(auto* e=selected())if(load)load((int)(e-entries.data()));}
     static const char* categoryKey(int i)

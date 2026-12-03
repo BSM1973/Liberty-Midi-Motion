@@ -52,3 +52,16 @@ inline bool motionCheckComboText(const juce::ComboBox& box,juce::String& report)
     {report+="Combo text does not fit at 10 px: "+box.getText()+"\n";return false;}
     return true;
 }
+
+inline bool motionCheckComboOptions(const juce::ComboBox& box,juce::String& report,int limit=-1)
+{
+    auto font=motionComboFont(box);font.setHeight(10.0f);
+    const int count=limit<0?box.getNumItems():juce::jmin(limit,box.getNumItems());
+    for(int i=0;i<count;++i)
+    {
+        const auto text=box.getItemText(i);
+        if(text.isEmpty()||text.containsChar(0xfffd)||font.getStringWidthFloat(text)>box.getWidth()-22)
+        {report+="Selector option does not fit: "+text+"\n";return false;}
+    }
+    return true;
+}

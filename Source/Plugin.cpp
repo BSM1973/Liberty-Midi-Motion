@@ -221,7 +221,7 @@ public:
 class MotionEditor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
-    explicit MotionEditor(MotionProcessor& processor) : AudioProcessorEditor(processor), p(processor), keyboard(processor.keys, juce::MidiKeyboardComponent::horizontalKeyboard)
+    explicit MotionEditor(MotionProcessor& processor,juce::File testDirectory=juce::File()) : AudioProcessorEditor(processor), p(processor), keyboard(processor.keys, juce::MidiKeyboardComponent::horizontalKeyboard), browser(std::move(testDirectory))
     {
         setLookAndFeel(&motionLook);
         for (int i=0;i<7;++i)
@@ -379,19 +379,45 @@ public:
         switchBank(true);
         if(!check(snapshot()==bb,"Restore B bank"))return false;
         switchBank(false);apply(initial);
+        // Actual header callbacks, using the editor's isolated preset directory.
+        selectPreset(2);
+        const bool wasFavorite=browser.isFavorite(1);
+        headerFavorite.onClick();
+        if(!check(browser.isFavorite(1)!=wasFavorite&&!favoriteError,"Header favorite toggle"))return false;
+        headerFavorite.onClick();
+        if(!check(browser.isFavorite(1)==wasFavorite,"Header favorite restore"))return false;
+        headerSave.onClick();
+        if(!check(browser.isVisible(),"Header save opens library"))return false;
+        if(!browser.qualifySaveAction(report))return false;
+        if(!check(preset.getNumItems()==browser.count(),"Header catalog after save"))return false;
+        browser.close();
+        // Exercise real learn callbacks and an assignment completed before the UI timer.
+        apply(initial);learn.setToggleState(true,juce::dontSendNotification);learn.onClick();
+        macros[0].onDragStart();
+        if(!check(p.performance.learnTarget.load()==0,"Arm macro"))return false;
+        p.performance.observe(3,74,95,p.channel.load());
+        macros[0].onValueChange();macros[0].onDragEnd();
+        timerCallback();
+        if(!check(!learn.getToggleState()&&p.performance.learnTarget.load()==-1&&p.performance.routes[0].load()==330&&p.performance.values[0].load()==95,"Rapid MIDI Learn feedback"))return false;
+        clearLearn.onClick();
+        if(!check(p.performance.routes[0].load()==-1,"Clear learned route"))return false;
+        apply(initial);
         undoHistory.clear();redoHistory.clear();
         bankA=bankB=initial;preset.setSelectedId(0,juce::dontSendNotification);
         return true;
     }
-    bool qualifyUI(int w,int h,bool fr,bool library,juce::String& report)
+    bool qualifyUI(int w,int h,bool fr,bool library,juce::String& report,int scaleChoice=100)
     {
+        p.uiScale.store(scaleChoice);scale.setSelectedId(scaleChoice,juce::dontSendNotification);
         p.french.store(fr);refreshLanguage();setSize(w,h);
         browser.setVisible(library);
         if(library)browser.toFront(false);
         resized();
         if(!motionCheckChildren(*this,report)||!motionCheckButtonText(*this,report))return false;
-        for(auto* box:{&language,&scale,&channelBox,&preset})if(!motionCheckComboText(*box,report))return false;
+        for(auto* box:{&language,&scale,&channelBox})if(!motionCheckComboText(*box,report)||!motionCheckComboOptions(*box,report))return false;
+        if(!motionCheckComboText(preset,report)||!motionCheckComboOptions(preset,report,4))return false;
         if(library&&!browser.qualify(report))return false;
+        if(scale.getSelectedId()!=scaleChoice||language.getSelectedId()!=(fr?1:2)){report+="Selection mismatch";return false;}
         return true;
     }
     void resized() override
@@ -509,7 +535,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.8",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.9",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -530,6 +556,7 @@ public:
             g.setColour(juce::Colour(0xff69e4e8));g.setFont(12.0f);
             const int route=p.performance.routes[i].load();
             if(route>=0)g.setColour(juce::Colour(0xff48d2a4));
+            if(p.performance.learnTarget.load()==i)g.setColour(juce::Colour(0xffdbac55));
             g.drawFittedText(juce::String((v*100+63)/127)+"%",cell,juce::Justification::centred,1);
         }
         auto wheels=foot.removeFromLeft(wheelAreaWidth()).removeFromBottom(17);
@@ -568,6 +595,7 @@ private:
         headerSave.setButtonText(tr("SAUV.","SAVE"));
         headerSave.setTooltip(tr(u8"Enregistrer un pr\u00e9r\u00e9glage utilisateur","Save a user preset"));
         headerFavorite.setButtonText(juce::String::fromUTF8(u8"\u2605"));
+        headerFavorite.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff675333));
         headerFavorite.setTooltip(tr("Ajouter / retirer le favori","Toggle favorite"));
         browserButton.setButtonText("LIB");browserButton.setTooltip(tr(u8"Biblioth\u00e8que de presets","Preset library"));
         panic.setButtonText(tr("PANIQUE","PANIC"));
@@ -580,7 +608,7 @@ private:
         next.setTooltip(tr(u8"Pr\u00e9r\u00e9glage suivant","Next preset"));
         undo.setButtonText(juce::String::fromUTF8(u8"\u21b6"));
         redo.setButtonText(juce::String::fromUTF8(u8"\u21b7"));
-        undo.setTooltip(tr("Annuler les macros","Undo macros"));
+        undo.setTooltip(tr("Annuler la modification","Undo change"));
         redo.setTooltip(tr(u8"R\u00e9tablir","Redo"));
         compareA.setButtonText("A"); compareB.setButtonText("B");
         preset.setTextWhenNothingSelected(tr(u8"Personnalis\u00e9","Custom"));
@@ -633,6 +661,7 @@ private:
         remember();apply(browser.presetState(id-1));
         selectedPresetId=browser.presetId(id-1);favoriteError=false;
         preset.setSelectedId(id,juce::dontSendNotification);
+        preset.setTooltip(browser.presetName(id-1));
     }
     void switchBank(bool useB)
     {
@@ -681,6 +710,7 @@ private:
         const int chosen=preset.getSelectedId();
         if(chosen>0&&browser.presetState(chosen-1)!=snapshot())preset.setSelectedId(0,juce::dontSendNotification);
         const int index=preset.getSelectedId()-1;
+        preset.setTooltip(index>=0?browser.presetName(index):tr(u8"Pr\u00e9r\u00e9glage personnalis\u00e9","Custom preset"));
         headerFavorite.setEnabled(index>=0&&index<browser.count());
         headerFavorite.setToggleState(browser.isFavorite(index),juce::dontSendNotification);
         for(int i=0;i<4;++i)
