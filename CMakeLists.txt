@@ -9,25 +9,43 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(FetchContent)
 FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.6 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
-set(formats VST3)
-if(APPLE)
-  list(APPEND formats AU)
-endif()
+# VST3 hosts such as Live need an audio bus and an ordinary instrument class.
+# Keep the separate native MIDI processor AU type and original component identifiers.
+function(motion_plugin target)
+  target_sources(${target} PRIVATE Source/Plugin.cpp)
+  target_compile_definitions(${target} PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+  target_link_libraries(${target} PRIVATE juce::juce_audio_utils PUBLIC juce::juce_recommended_config_flags)
+endfunction()
 juce_add_plugin(LibertyMidiMotion
   COMPANY_NAME "Liberty Music Software"
   BUNDLE_ID com.libertymusicsoftware.midimotion
   PLUGIN_MANUFACTURER_CODE Lbms
   PLUGIN_CODE Lmmo
-  FORMATS ${formats}
+  FORMATS VST3
   PRODUCT_NAME "Liberty MIDI Motion"
-  IS_SYNTH FALSE
-  IS_MIDI_EFFECT TRUE
+  IS_SYNTH TRUE
+  IS_MIDI_EFFECT FALSE
   NEEDS_MIDI_INPUT TRUE
   NEEDS_MIDI_OUTPUT TRUE
+  VST3_CATEGORIES Instrument Synth
   COPY_PLUGIN_AFTER_BUILD FALSE)
-target_sources(LibertyMidiMotion PRIVATE Source/Plugin.cpp)
-target_compile_definitions(LibertyMidiMotion PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
-target_link_libraries(LibertyMidiMotion PRIVATE juce::juce_audio_utils PUBLIC juce::juce_recommended_config_flags)
+motion_plugin(LibertyMidiMotion)
+target_compile_definitions(LibertyMidiMotion PRIVATE MOTION_VST3_INSTRUMENT=1)
+if(APPLE)
+  juce_add_plugin(LibertyMidiMotionNativeAU
+    COMPANY_NAME "Liberty Music Software"
+    BUNDLE_ID com.libertymusicsoftware.midimotion
+    PLUGIN_MANUFACTURER_CODE Lbms
+    PLUGIN_CODE Lmmo
+    FORMATS AU
+    PRODUCT_NAME "Liberty MIDI Motion"
+    IS_SYNTH FALSE
+    IS_MIDI_EFFECT TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT TRUE
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+  motion_plugin(LibertyMidiMotionNativeAU)
+endif()
 enable_testing()
 add_executable(MotionTests Tests/MotionTests.cpp)
 target_include_directories(MotionTests PRIVATE Source)
@@ -38,3 +56,10 @@ target_sources(MotionUiQA PRIVATE Tests/MotionUiQA.cpp)
 target_compile_definitions(MotionUiQA PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(MotionUiQA PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
 add_test(NAME NativeGeometry COMMAND MotionUiQA "${CMAKE_BINARY_DIR}/motion-ui-qa")
+
+juce_add_console_app(MotionVst3QA PRODUCT_NAME "Motion VST3 QA")
+target_sources(MotionVst3QA PRIVATE Tests/MotionVst3QA.cpp)
+target_compile_definitions(MotionVst3QA PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(MotionVst3QA PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
+add_dependencies(MotionVst3QA LibertyMidiMotion_VST3)
+add_test(NAME NativeVST3 COMMAND MotionVst3QA "${CMAKE_BINARY_DIR}/LibertyMidiMotion_artefacts/$<CONFIG>/VST3/Liberty MIDI Motion.vst3")

@@ -56,6 +56,16 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.arch }}
       - name: Compile
         run: cmake --build build --config Release --parallel 2
+      - name: Sign native macOS bundles
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for bundle in "build/LibertyMidiMotion_artefacts/Release/VST3/Liberty MIDI Motion.vst3" "build/LibertyMidiMotionNativeAU_artefacts/Release/AU/Liberty MIDI Motion.component"; do
+            test -d "$bundle"
+            /usr/bin/codesign --force --deep --sign - "$bundle"
+            /usr/bin/codesign --verify --deep --strict "$bundle"
+          done
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
       - name: Validate native Audio Unit
@@ -63,7 +73,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          component="build/LibertyMidiMotion_artefacts/Release/AU/Liberty MIDI Motion.component"
+          component="build/LibertyMidiMotionNativeAU_artefacts/Release/AU/Liberty MIDI Motion.component"
           executable="$component/Contents/MacOS/Liberty MIDI Motion"
           test -x "$executable"
           /usr/libexec/PlistBuddy -c 'Print :AudioComponents:0' "$component/Contents/Info.plist"
@@ -91,8 +101,29 @@ jobs:
             build/motion-ui-qa/*.csv
             build/motion-ui-qa/au-*.txt
           if-no-files-found: warn
+      - name: Package macOS formats separately
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p packages
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "build/LibertyMidiMotion_artefacts/Release/VST3/Liberty MIDI Motion.vst3" packages/Liberty-MIDI-Motion-VST3-macOS-ARM64.zip
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "build/LibertyMidiMotionNativeAU_artefacts/Release/AU/Liberty MIDI Motion.component" packages/Liberty-MIDI-Motion-AU-macOS-ARM64.zip
       - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
         with:
-          name: midi-motion-${{ matrix.os }}
-          path: build/LibertyMidiMotion_artefacts/Release/
+          name: Liberty-MIDI-Motion-VST3-macOS-ARM64
+          path: packages/Liberty-MIDI-Motion-VST3-macOS-ARM64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: Liberty-MIDI-Motion-AU-macOS-ARM64
+          path: packages/Liberty-MIDI-Motion-AU-macOS-ARM64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: Liberty-MIDI-Motion-VST3-Windows-x64
+          path: build/LibertyMidiMotion_artefacts/Release/VST3/
           if-no-files-found: error

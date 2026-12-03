@@ -13,7 +13,15 @@
 class MotionProcessor final : public juce::AudioProcessor
 {
 public:
-    MotionProcessor() : AudioProcessor(BusesProperties()) {setArpBank(motionDefaultArpBank());setSeq({});}
+    MotionProcessor() : AudioProcessor(motionBuses()) {setArpBank(motionDefaultArpBank());setSeq({});}
+    static BusesProperties motionBuses()
+    {
+#if defined(MOTION_VST3_INSTRUMENT)
+        return BusesProperties().withOutput("Output",juce::AudioChannelSet::stereo(),true);
+#else
+        return BusesProperties();
+#endif
+    }
     MidiFoundation monitor;
     MotionNoteTrace inputTrace,outputTrace;
     MotionTransport transport;
@@ -109,7 +117,14 @@ public:
     void releaseResources() override {}
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
-    bool isMidiEffect() const override { return true; }
+    bool isMidiEffect() const override
+    {
+#if defined(MOTION_VST3_INSTRUMENT)
+        return false;
+#else
+        return true;
+#endif
+    }
     double getTailLengthSeconds() const override { return 0; }
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -117,9 +132,19 @@ public:
     const juce::String getProgramName(int) override { return "Init"; }
     void changeProgramName(int, const juce::String&) override {}
     bool isBusesLayoutSupported(const BusesLayout& l) const override
-    { return l.getMainInputChannelSet().isDisabled() && l.getMainOutputChannelSet().isDisabled(); }
+    {
+#if defined(MOTION_VST3_INSTRUMENT)
+        return l.getMainInputChannelSet().isDisabled() && l.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
+#else
+        return l.getMainInputChannelSet().isDisabled() && l.getMainOutputChannelSet().isDisabled();
+#endif
+    }
     void processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override
     {
+#if defined(MOTION_VST3_INSTRUMENT)
+        // The compatibility audio output never synthesizes or forwards audio.
+        audio.clear();
+#endif
         lastTraceSample=-1;updateTransport(audio.getNumSamples());
         for (const auto metadata : midi)
         {
