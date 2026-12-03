@@ -6,6 +6,13 @@ int main(int argc,char** argv)
     if(argc!=2)return 1;
     auto dir=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1]));
     if(!dir.createDirectory().wasOk())return 2;
+    // Regression guards: reject transparent/solid images and blank menu rows.
+    juce::Image blank(juce::Image::ARGB,240,98,true,juce::SoftwareImageType{});
+    if(motionHasVisibleContent(blank)||motionMenuHasText(blank,3))return 19;
+    {juce::Graphics g(blank);g.fillAll(juce::Colour(0xff101821));}
+    if(motionHasVisibleContent(blank)||motionMenuHasText(blank,3))return 20;
+    {juce::Graphics g(blank);g.setColour(juce::Colours::white);g.fillRect(30,10,40,8);}
+    if(!motionHasVisibleContent(blank)||motionMenuHasText(blank,3))return 21;
     MotionProcessor processor;
     // Exercise the real plugin processor (not only the helper state).
     juce::AudioBuffer<float> audio(1,128);
@@ -81,10 +88,18 @@ int main(int argc,char** argv)
         if(!editor.qualifyUI(widths[i],heights[i],fr,lib,report,scales[i]))
         {std::cerr<<name.toStdString()<<": "<<report.toStdString();return 3;}
         auto image=editor.createComponentSnapshot(editor.getLocalBounds());
-        juce::FileOutputStream stream(dir.getChildFile(name+".png"));
-        if(!stream.openedOk())return 4;
-        juce::PNGImageFormat png;
-        if(!png.writeImageToStream(image,stream))return 5;
+        if(!motionHasVisibleContent(image))return 22;
+        auto file=dir.getChildFile(name+".png");
+        {
+            juce::FileOutputStream stream(file);
+            if(!stream.openedOk())return 4;
+            juce::PNGImageFormat png;
+            if(!png.writeImageToStream(image,stream))return 5;
+            stream.flush();
+            if(stream.getStatus().failed())return 23;
+        }
+        const auto decoded=juce::ImageFileFormat::loadFrom(file);
+        if(decoded.getBounds()!=image.getBounds()||!motionHasVisibleContent(decoded))return 24;
         ++total;
     }
     std::cout<<"Native child geometry checks and PNG captures: "<<total<<"; plus 4 context-menu item-render images\n";

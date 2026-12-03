@@ -453,20 +453,30 @@ public:
                     if(!check(item.isEnabled==(rows==1||mapped),"Menu enabled state"))return false;
                 }
                 if(!check(rows==3,"Menu count"))return false;
-                juce::Image image(juce::Image::ARGB,width,rows*30+8,true);
-                juce::Graphics g(image);
-                g.fillAll(motionLook.findColour(juce::PopupMenu::backgroundColourId));
-                juce::PopupMenu::MenuItemIterator render(menu);
-                int y=4;
-                while(render.next())
+                // Force software-backed raster storage; finalize the graphics context before reading.
+                juce::Image image(juce::Image::ARGB,width,rows*30+8,true,juce::SoftwareImageType{});
                 {
-                    const auto& item=render.getItem();
-                    motionLook.drawPopupMenuItem(g,{4,y,width-8,30},false,item.isEnabled,item.itemID==1,false,false,item.text,{},nullptr,nullptr);
-                    y+=30;
+                    juce::Graphics g(image);
+                    g.fillAll(motionLook.findColour(juce::PopupMenu::backgroundColourId));
+                    juce::PopupMenu::MenuItemIterator render(menu);
+                    int y=4;
+                    while(render.next())
+                    {
+                        const auto& item=render.getItem();
+                        motionLook.drawPopupMenuItem(g,{4,y,width-8,30},false,item.isEnabled,item.itemID==1,false,false,item.text,{},nullptr,nullptr);
+                        y+=30;
+                    }
                 }
+                if(!check(motionMenuHasText(image,rows),"Menu raster has no visible text"))return false;
                 auto file=dir.getChildFile(juce::String("menu-")+(fr?"fr":"en")+(mapped?"-mapped.png":"-unmapped.png"));
-                juce::FileOutputStream stream(file);juce::PNGImageFormat png;
-                if(!check(stream.openedOk()&&png.writeImageToStream(image,stream),"Menu item render PNG"))return false;
+                {
+                    juce::FileOutputStream stream(file);juce::PNGImageFormat png;
+                    if(!check(stream.openedOk()&&png.writeImageToStream(image,stream),"Menu item render PNG"))return false;
+                    stream.flush();
+                    if(!check(stream.getStatus().wasOk(),"Menu file flush"))return false;
+                }
+                const auto decoded=juce::ImageFileFormat::loadFrom(file);
+                if(!check(decoded.getBounds()==image.getBounds()&&motionMenuHasText(decoded,rows),"Decoded menu PNG is blank"))return false;
                 if(mapped)
                 {
                     handleMacroMenu(0,3);
@@ -614,7 +624,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.10",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.11",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);

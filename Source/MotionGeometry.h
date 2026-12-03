@@ -65,3 +65,39 @@ inline bool motionCheckComboOptions(const juce::ComboBox& box,juce::String& repo
     }
     return true;
 }
+
+inline bool motionHasVisibleContent(const juce::Image& image)
+{
+    if(!image.isValid()||image.getWidth()<8||image.getHeight()<8)return false;
+    const auto background=image.getPixelAt(0,0);
+    int opaque=0,different=0;
+    for(int y=0;y<image.getHeight();y+=2)
+        for(int x=0;x<image.getWidth();x+=2)
+        {
+            const auto c=image.getPixelAt(x,y);
+            if(c.getAlpha()>=250)
+            {
+                ++opaque;
+                if(std::abs((int)c.getRed()-(int)background.getRed())+
+                   std::abs((int)c.getGreen()-(int)background.getGreen())+
+                   std::abs((int)c.getBlue()-(int)background.getBlue())>30)++different;
+            }
+        }
+    return opaque>=image.getWidth()*image.getHeight()/8&&different>=16;
+}
+inline bool motionMenuHasText(const juce::Image& image,int rows)
+{
+    if(!motionHasVisibleContent(image)||rows<=0||image.getHeight()<rows*30+8)return false;
+    for(int row=0;row<rows;++row)
+    {
+        int light=0;
+        for(int y=4+row*30+4;y<4+(row+1)*30-4;++y)
+            for(int x=20;x<image.getWidth()-12;++x)
+            {
+                const auto c=image.getPixelAt(x,y);
+                if(c.getAlpha()>=250&&c.getRed()>90&&c.getGreen()>90&&c.getBlue()>90)++light;
+            }
+        if(light<12)return false;
+    }
+    return true;
+}

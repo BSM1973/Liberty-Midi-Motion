@@ -1,0 +1,7 @@
+# Phase 0.1 — approval withheld / v0.1.11 corrective candidate
+
+v0.1.10 run 47068228979, commit 4189074: both CI jobs green. Both UI archives were downloaded and all 56 PNG files counted. Contact sheets and native 100% macOS FR and minimum Windows FR preset views examined. 48 interface images plus 4 macOS menu images visibly populated. Four Windows menu images are entirely transparent: every RGBA channel has extrema 0..0. This is a capture regression, not evidence that the actual host popup fails or works. Prior CI asserted PNG serialization but not rendered content.
+
+Corrective work: use JUCE software image storage for menu raster, destroy Graphics before inspection/serialization, flush/close stream then decode PNG and require dimensions and visible pixels, including light pixels in every menu row. Add transparent/solid/single-row negative cases and decoded-image checks for all 24 interface images per platform. This is a heuristic against blank captures, not semantic OCR or full visual validation. No change to production MIDI processing or navigation. Version 0.1.11. CI and review of corrected images remain pending.
+
+Other open gates: popup placement and physical interaction in DAWs, physical 13-inch test, reference fidelity (compact two-row header, typography, keyboard proportions, local category scrolling, four macro-only presets; no invented note previews), all central engines not yet implemented. No phase 0.2. No final approval.
