@@ -450,6 +450,29 @@ int main(int argc,char** argv)
         events.clear();arp->process(events,6000,48000,120,4,a,false,false,p,4,1.5);if(arp->playingPattern.load()!=0)return 146;
         events.clear();arp->process(events,6000,48000,120,5.5,a,false,false,p,4,5.5);if(arp->playingPattern.load()!=1)return 147;
     }
+    std::cerr<<"[NativeGeometry] ARP meter and contour qualification"<<std::endl;
+    for(int signature:MotionSyncSettings::signatures)
+    {
+        const double bar=4.0*(signature/10)/(signature%10),origin=1.5;
+        auto unit=std::make_unique<MotionArpEngine>();unit->prepare();
+        MotionArpSettings a{true,4,1,0,50};a.accent=25;
+        MotionArpPattern normal;normal.setDetail(6,100,100,100);normal.setStep(6,7);
+        juce::MidiBuffer ev;ev.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)80),0);
+        unit->process(ev,6000,48000,120,origin,a,false,false,normal,bar,origin);
+        const auto visual=unit->visualSteps[6].load();if(!(visual&(1u<<30))||(visual&127u)!=60||((visual>>7)&127u)!=100||!(visual&(1u<<28)))return 148;
+        MotionArpPattern silent;for(int i=0;i<32;++i)silent.setDetail(i,0,100,100);
+        a.pattern=1;ev.clear();unit->process(ev,6000,48000,120,origin+bar-.25,a,false,false,silent,bar,origin);
+        if(unit->playingPattern.load()!=0)return 149;
+        ev.clear();unit->process(ev,6000,48000,120,origin+bar,a,false,false,silent,bar,origin+bar);
+        if(unit->playingPattern.load()!=1)return 150;for(auto event:ev)if(event.getMessage().isNoteOn())return 151;
+    }
+    {
+        auto unit=std::make_unique<MotionArpEngine>();unit->prepare();MotionArpSettings a{true,4,1,0,50};MotionArpPattern normal,silent;
+        for(int i=0;i<32;++i)silent.setDetail(i,0,100,100);
+        juce::MidiBuffer ev;ev.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);unit->process(ev,6000,48000,120,3.5,a,false,false,normal,4,0);
+        a.pattern=1;ev.clear();unit->process(ev,6000,48000,120,3.75,a,false,false,silent,4,0);if(unit->playingPattern.load()!=0)return 152;
+        ev.clear();unit->process(ev,6000,48000,120,4,a,false,false,silent,3.5,4);if(unit->playingPattern.load()!=1)return 153;
+    }
     std::cerr<<"[NativeGeometry] precise pattern qualification"<<std::endl;
     {
         auto bank=motionDefaultArpBank();for(int slot=0;slot<16;++slot)for(int step=0;step<32;++step)
@@ -500,6 +523,7 @@ int main(int argc,char** argv)
     {
         auto liveProcessor=std::make_unique<MotionProcessor>();
         auto liveEditor=std::make_unique<MotionEditor>(*liveProcessor,headerDirectory);
+        if(!liveEditor->qualifyLiveArpPreset(workflowReport)){std::cerr<<workflowReport.toStdString();return 154;}
         if(!liveEditor->qualifyLivePreset(workflowReport)){std::cerr<<workflowReport.toStdString();return 81;}
     }
     if(!headerDirectory.deleteRecursively())return 17;

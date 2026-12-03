@@ -26,7 +26,7 @@ struct MotionNoteTrace
         slot.data.store((unsigned)note|((unsigned)std::clamp(velocity,0,127)<<7)|((unsigned)(channel-1)<<14)|(on?1u<<18:0)|(reset?1u<<19:0),std::memory_order_seq_cst);
         slot.version.store(n*2u+2u,std::memory_order_seq_cst);
         count.store(n+1u,std::memory_order_release);
-        if(on){lastNote.store(note);lastVelocity.store(velocity);lastChannel.store(channel);}
+        if(on){lastNote.store(note,std::memory_order_relaxed);lastVelocity.store(velocity,std::memory_order_relaxed);lastChannel.store(channel,std::memory_order_relaxed);}
     }
     bool read(unsigned n,Event& e) const noexcept
     {

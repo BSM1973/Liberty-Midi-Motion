@@ -68,11 +68,12 @@ class MotionArpEngine
         if(a.mode==5)std::sort(choices.begin(),choices.begin()+choiceCount,[](const Candidate& x,const Candidate& y){return x.oct!=y.oct?x.oct<y.oct:x.order!=y.order?x.order<y.order:x.ch<y.ch;});
         dirty=false;
     }
+    void clearVisual()noexcept{for(auto& cell:visualSteps)cell.store(0,std::memory_order_relaxed);}
     void emit(const Candidate& c,int pos)
     {
         if(soundingCount>=512)return;
         scratch.addEvent(juce::MidiMessage::noteOn(c.ch,c.note,(juce::uint8)c.velocity),pos);
-        sounding[soundingCount++]=c;playedNote.store(c.note);
+        sounding[soundingCount++]=c;
     }
     void step(int pos,std::int64_t t,double stepSamples,const MotionArpSettings& a,std::int64_t grid,int pulse,const MotionArpPattern& pattern)
     {
@@ -90,13 +91,16 @@ class MotionArpEngine
         playedStep.store(patternStep);
         repeatGate=pattern.gate(patternStep);
         const int chance=(a.probability*pattern.probability(patternStep)+50)/100;
+        const unsigned visualBase=(1u<<29)|((unsigned)chance<<14)|((unsigned)repeatGate<<21)|(pattern.accent(patternStep)?1u<<28:0u);
+        visualSteps[patternStep].store(visualBase,std::memory_order_release);
         probRandom^=probRandom<<13;probRandom^=probRandom>>17;probRandom^=probRandom<<5;
         if(chance==0||(chance<100&&probRandom%100u>=(unsigned)chance))
         {++index;playedNote.store(-1);return;}
+        const int emphasis=pattern.accent(patternStep)?100+a.accent:100;
+        const int velocityScale=a.velocity*emphasis*pattern.velocity(patternStep);
         auto generate=[&](Candidate c)
         {
-            const int emphasis=pattern.accent(patternStep)?100+a.accent:100;
-            c.velocity=std::clamp((c.velocity*a.velocity*emphasis*pattern.velocity(patternStep)+500000)/1000000,1,127);
+            c.velocity=std::clamp((c.velocity*velocityScale+500000)/1000000,1,127);
             if(repeatCount<512){repeated[repeatCount++]=c;emit(c,pos);}
         };
         if(a.mode==6)
@@ -124,11 +128,15 @@ class MotionArpEngine
             else {which=(int)(index%(unsigned)n);if(a.mode==1)which=n-1-which;}
             generate(choices[which]);
         }
+        if(repeatCount>0){const auto& representative=repeated[repeatCount-1];playedNote.store(representative.note,std::memory_order_relaxed);visualSteps[patternStep].store(visualBase|(1u<<30)|(unsigned)representative.note|((unsigned)representative.velocity<<7),std::memory_order_release);}
+        else playedNote.store(-1,std::memory_order_relaxed);
         ++index;offAt=t+std::max<std::int64_t>(1,(std::int64_t)std::llround(stepSamples*a.gate*repeatGate/10000.0));
 
     }
 public:
     std::atomic<int> playedNote{-1},playedStep{-1},heldKeys{0},playingPattern{-1};
+    std::array<std::atomic<unsigned>,32> visualSteps{};
+    MotionArpEngine()noexcept{clearVisual();}
     void prepare(){scratch.ensureSize(65536);resetPending=prepared&&wasEnabled;prepared=true;previousBpm=0;}
     void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,MotionArpSettings a,bool bypass,bool discontinuity,MotionArpPattern pattern={},double barQuarter=0,double barOrigin=0)
     {
@@ -138,12 +146,12 @@ public:
         scratch.clear();
         if(transition||discontinuity||resetPending)
         {
-            release(0);clear();playedNote.store(-1);playedStep.store(-1);previousPattern=-1;lastBar=std::numeric_limits<double>::quiet_NaN();playingPattern.store(-1);
+            release(0);clear();clearVisual();playedNote.store(-1);playedStep.store(-1);previousPattern=-1;lastBar=std::numeric_limits<double>::quiet_NaN();playingPattern.store(-1);
             for(int ch=1;ch<=16;++ch){scratch.addEvent(juce::MidiMessage::allNotesOff(ch),0);scratch.addEvent(juce::MidiMessage::allSoundOff(ch),0);}
         }
         resetPending=false;wasEnabled=enabled;
         if(!enabled){for(auto e:midi)scratch.addEvent(e.getMessage(),e.samplePosition);midi.swapWith(scratch);heldKeys.store(0);cursor+=samples;return;}
-        if(previousPattern<0||barQuarter<=0||a.pattern==previousPattern){if(a.pattern!=previousPattern||pattern!=previousPatternData){repeatCount=0;previousPattern=a.pattern;previousPatternData=pattern;}playingPattern.store(previousPattern);}
+        if(previousPattern<0||barQuarter<=0||a.pattern==previousPattern){if(a.pattern!=previousPattern||pattern!=previousPatternData){repeatCount=0;if(previousPattern!=a.pattern)clearVisual();previousPattern=a.pattern;previousPatternData=pattern;}playingPattern.store(previousPattern);}
         if(a.mode!=previousMode||a.octaves!=previousOctaves){index=0;repeatCount=0;previousMode=a.mode;previousOctaves=a.octaves;dirty=true;}
         if(a.hold!=previousHold||a.latch!=previousLatch){prune(a);previousHold=a.hold;previousLatch=a.latch;}
         if(!heldCount){release(0);repeatCount=0;index=0;playedNote.store(-1);playedStep.store(-1);}
@@ -204,7 +212,7 @@ public:
                 if(pulse==0&&barQuarter>0)
                 {
                     const auto bar=barStart(gridQ(grid));
-                    if(std::abs(bar-lastBar)>1e-7){lastBar=bar;if(previousPattern!=a.pattern){repeatCount=0;previousPattern=a.pattern;previousPatternData=pattern;playingPattern.store(previousPattern);}}
+                    if(std::abs(bar-lastBar)>1e-7){lastBar=bar;if(previousPattern!=a.pattern){repeatCount=0;clearVisual();previousPattern=a.pattern;previousPatternData=pattern;playingPattern.store(previousPattern);}}
                 }
                 if(heldCount)step(pos,t,intervalQ(grid)/perSample,a,grid,pulse,previousPatternData);
                 advance();next=nextPosition();
