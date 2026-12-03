@@ -335,7 +335,7 @@ public:
             b.setButtonText(tabName(i)); b.setClickingTogglesState(true);
             b.setRadioGroupId(100); b.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff202c38));
             b.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff14545e));
-            b.onClick = [this,i]{ active=i; updateRollVisibility(); repaint(); }; addAndMakeVisible(b);
+            b.onClick = [this,i]{ active=i;matrixOpen=false; updateRollVisibility(); repaint(); }; addAndMakeVisible(b);
         }
         language.addItem(juce::String::fromUTF8(u8"Fran\u00e7ais"), 1);
         language.addItem("English", 2);
@@ -417,10 +417,10 @@ public:
             m.addMouseListener(this,false);addAndMakeVisible(m);
             auto& b=mapButtons[(size_t)i];
             b.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff202c38));
-            b.onClick=[this,i]{showMappingMenu(i,&mapButtons[(size_t)i]);};
+            b.onClick=[this,i]{openMatrix(i);};
             addAndMakeVisible(b);
         }
-        refreshMaps();
+        initMatrix();refreshMaps();
         for(int i=0;i<4;++i)
         {
             auto& m=globalKnobs[(size_t)i];
@@ -505,7 +505,7 @@ public:
         tap.setButtonText("TAP");tap.onClick=[this]{if(!p.internalSync.load())return;const int bpm=tapHistory.tap(juce::Time::getMillisecondCounterHiRes());if(bpm>0){remember();p.internalBpm.store(bpm);refreshSync();}};
         addAndMakeVisible(tap);refreshSync();
         addAndMakeVisible(browserButton);
-        browserButton.onClick=[this]{browser.open();browser.setVisible(true);updateRollVisibility();browser.toFront(false);};
+        browserButton.onClick=[this]{matrixOpen=false;browser.open();browser.setVisible(true);updateRollVisibility();browser.toFront(false);};
         headerSave.onClick=[this]{browserButton.onClick();browser.focusSaveName();};
         headerFavorite.onClick=[this]{
             const int i=preset.getSelectedId()-1;
@@ -665,11 +665,33 @@ public:
         undoHistory.clear();redoHistory.clear();
         return true;
     }
+    bool qualifyMatrix(int w,int h,bool fr,juce::String& report,int scaleChoice=100)
+    {
+        if(!qualifyUI(w,h,fr,false,report,scaleChoice))return false;
+        openMatrix(0);resized();
+        if(!motionCheckChildren(*this,report)||!motionCheckButtonText(*this,report))return false;
+        for(int d=0;d<4;++d)for(auto* box:{&matrixOwners[d],&matrixCurves[d]})
+            if(!motionCheckComboText(*box,report)||!motionCheckComboOptions(*box,report))return false;
+        return motionCheckComboText(matrixSource,report)&&motionCheckComboOptions(matrixSource,report);
+    }
+    bool qualifyMatrixWorkflow(juce::String& report)
+    {
+        const auto initial=snapshot();
+        openMatrix(0);matrixOwners[0].setSelectedId(2,juce::dontSendNotification);matrixOwners[0].onChange();
+        matrixOwners[1].setSelectedId(2,juce::dontSendNotification);matrixOwners[1].onChange();
+        matrixLow[0].setValue(17,juce::dontSendNotification);matrixLow[0].onValueChange();
+        matrixHigh[0].setValue(99,juce::dontSendNotification);matrixHigh[0].onValueChange();
+        matrixCurves[0].setSelectedId(3,juce::dontSendNotification);matrixCurves[0].onChange();
+        if(p.performance.routeAt(0)!=PerformanceState::makeRoute(0,17,99,2)||p.performance.owner(1)!=0){report+="Matrix edit";return false;}
+        historyStep(undoHistory,redoHistory);if(PerformanceState::curve(p.performance.routeAt(0))!=0){report+="Matrix undo";return false;}
+        historyStep(redoHistory,undoHistory);if(PerformanceState::curve(p.performance.routeAt(0))!=2){report+="Matrix redo";return false;}
+        apply(initial);undoHistory.clear();redoHistory.clear();matrixClose.onClick();timerCallback();return true;
+    }
     bool qualifyUI(int w,int h,bool fr,bool library,juce::String& report,int scaleChoice=100)
     {
         p.uiScale.store(scaleChoice);scale.setSelectedId(scaleChoice,juce::dontSendNotification);
         p.french.store(fr);refreshLanguage();setSize(w,h);
-        browser.setVisible(library);updateRollVisibility();
+        matrixOpen=false;browser.setVisible(library);updateRollVisibility();
         if(library)browser.toFront(false);
         resized();
         if(!motionCheckChildren(*this,report)||!motionCheckButtonText(*this,report))return false;
@@ -747,6 +769,7 @@ public:
         syncGrid.setBounds(top.reduced(1,1));
         tap.setBounds(sr.removeFromRight(sr.getWidth()/4).reduced(1,1));
         tempo.setBounds(sr.reduced(1,1));
+        layoutMatrix(body);
         updateRollVisibility();
     }
     void paint(juce::Graphics& g) override
@@ -818,7 +841,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.6",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.7",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -846,7 +869,8 @@ public:
         g.drawFittedText("PITCH",wheels.removeFromLeft(wheels.getWidth()/2),juce::Justification::centred,1);
         g.drawFittedText("MOD",wheels,juce::Justification::centred,1);
         r.removeFromBottom(8);
-        if(active==0)drawHome(g,r);
+        if(active==0&&matrixOpen&&!browser.isVisible())drawMatrix(g,r);
+        else if(active==0)drawHome(g,r);
         else
         {
             panel(g,r);g.setColour(juce::Colour(0xffeffcfd));g.setFont(22.0f);
@@ -870,12 +894,114 @@ private:
     }
     void updateRollVisibility()
     {
-        const bool show=active==0&&!browser.isVisible();
+        const bool matrixShow=active==0&&!browser.isVisible()&&matrixOpen;
+        matrixClose.setVisible(matrixShow);matrixSource.setVisible(matrixShow);
+        for(int d=0;d<4;++d){matrixOwners[d].setVisible(matrixShow);matrixLow[d].setVisible(matrixShow);matrixHigh[d].setVisible(matrixShow);matrixCurves[d].setVisible(matrixShow);}
+        const bool show=active==0&&!browser.isVisible()&&!matrixOpen;
         for(auto* c:{&rollDivision,&rollBars,&rollRange})c->setVisible(show);
         for(auto& m:globalKnobs)m.setVisible(show);
         for(auto& m:centralMacros)m.setVisible(show);for(auto& b:mapButtons)b.setVisible(show);
         for(auto* c:{&syncSource,&syncSignature,&syncGrid})c->setVisible(show);
         tempo.setVisible(show);tap.setVisible(show);
+    }
+    void initMatrix()
+    {
+        matrixClose.setButtonText("X");matrixClose.onClick=[this]{matrixOpen=false;updateRollVisibility();repaint();};addChildComponent(matrixClose);
+        for(int i=0;i<4;++i)matrixSource.addItem("M"+juce::String(i+1),i+1);
+        matrixSource.onChange=[this]{matrixFocus=matrixSource.getSelectedId()-1;refreshMatrix();repaint();};addChildComponent(matrixSource);
+        for(int d=0;d<4;++d)
+        {
+            auto& owner=matrixOwners[d];owner.addItem("-",1);for(int i=0;i<4;++i)owner.addItem("M"+juce::String(i+1),i+2);
+            owner.onChange=[this,d]{
+                const int i=matrixOwners[d].getSelectedId()-2,old=p.performance.owner(d);
+                if(i==old)return;remember();
+                if(i<0){if(old>=0)p.performance.removeDestination(old,d);}
+                else p.performance.setDestination(i,d,0,127,0);
+                refreshMatrix();refreshMaps();preset.setSelectedId(0,juce::dontSendNotification);repaint();
+            };addChildComponent(owner);
+            auto& curve=matrixCurves[d];for(int c=0;c<3;++c)curve.addItem(curveName(c),c+1);
+            curve.onChange=[this,d]{editMatrixRow(d);};addChildComponent(curve);
+            for(auto* sl:{&matrixLow[d],&matrixHigh[d]})
+            {
+                sl->setSliderStyle(juce::Slider::LinearHorizontal);sl->setTextBoxStyle(juce::Slider::TextBoxRight,false,32,18);
+                sl->setRange(0,127,1);sl->setColour(juce::Slider::trackColourId,juce::Colour(0xff32c5d5));
+                sl->onDragStart=[this]{matrixDragging=true;remember();};
+                sl->onDragEnd=[this]{matrixDragging=false;};
+                sl->onValueChange=[this,d]{editMatrixRow(d);};addChildComponent(*sl);
+            }
+        }
+        refreshMatrix();
+    }
+    void openMatrix(int i)
+    {
+        matrixFocus=juce::jlimit(0,3,i);matrixOpen=true;refreshMatrix();updateRollVisibility();repaint();
+    }
+    void editMatrixRow(int d)
+    {
+        const int i=p.performance.owner(d);if(i<0)return;
+        const int lo=(int)matrixLow[d].getValue(),hi=(int)matrixHigh[d].getValue(),c=matrixCurves[d].getSelectedId()-1;
+        if(p.performance.routeAt(d)==PerformanceState::makeRoute(i,lo,hi,c))return;
+        if(!matrixDragging)remember();
+        p.performance.setDestination(i,d,lo,hi,c);refreshMaps();preset.setSelectedId(0,juce::dontSendNotification);repaint();
+    }
+    void refreshMatrix()
+    {
+        matrixSource.setSelectedId(matrixFocus+1,juce::dontSendNotification);
+        for(int d=0;d<4;++d)
+        {
+            const int r=p.performance.routeAt(d),i=PerformanceState::source(r);
+            matrixOwners[d].setSelectedId(i+2,juce::dontSendNotification);
+            if(!matrixDragging){matrixLow[d].setValue(i>=0?PerformanceState::minimum(r):0,juce::dontSendNotification);matrixHigh[d].setValue(i>=0?PerformanceState::maximum(r):127,juce::dontSendNotification);}
+            matrixCurves[d].setSelectedId(PerformanceState::curve(r)+1,juce::dontSendNotification);
+            matrixLow[d].setEnabled(i>=0);matrixHigh[d].setEnabled(i>=0);matrixCurves[d].setEnabled(i>=0);
+        }
+    }
+    juce::Rectangle<int> matrixTable(juce::Rectangle<int> body) const
+    {
+        body=body.reduced(8);body.removeFromTop(30);body.removeFromBottom(16);return body;
+    }
+    void layoutMatrix(juce::Rectangle<int> body)
+    {
+        auto head=body.reduced(8).removeFromTop(25);matrixClose.setBounds(head.removeFromRight(35).reduced(1));matrixSource.setBounds(head.removeFromRight(74).reduced(1));
+        auto table=matrixTable(body);
+        for(int d=0;d<4;++d)
+        {
+            auto row=table.removeFromTop(table.getHeight()/(4-d)).reduced(2,2);
+            const int w=row.getWidth();row.removeFromLeft(w*16/100);
+            matrixOwners[d].setBounds(row.removeFromLeft(w*12/100).reduced(2));
+            matrixLow[d].setBounds(row.removeFromLeft(w*20/100).reduced(2));
+            matrixHigh[d].setBounds(row.removeFromLeft(w*20/100).reduced(2));
+            matrixCurves[d].setBounds(row.removeFromLeft(w*19/100).reduced(2));
+        }
+    }
+    void drawMatrix(juce::Graphics& g,juce::Rectangle<int> body)
+    {
+        panel(g,body);auto header=body.reduced(8).removeFromTop(25);header.removeFromRight(109);
+        g.setColour(juce::Colour(0xffb7a16e));g.setFont(14.0f);
+        g.drawFittedText(tr("MATRICE DE MODULATION","MODULATION MATRIX")+" | M"+juce::String(matrixFocus+1),header,juce::Justification::centredLeft,1);
+        auto table=matrixTable(body);const auto effective=p.performance.effectiveGlobals();
+        for(int d=0;d<4;++d)
+        {
+            auto row=table.removeFromTop(table.getHeight()/(4-d)).reduced(2,2);const int w=row.getWidth();
+            const int r=p.performance.routeAt(d),owner=PerformanceState::source(r);
+            g.setColour(juce::Colour(owner==matrixFocus?0xff16414b:0xff0a131b));g.fillRoundedRectangle(row.toFloat(),4);
+            auto title=row.removeFromLeft(w*16/100).reduced(4);
+            g.setColour(juce::Colour(0xffeffcfd));g.setFont(11.0f);
+            g.drawFittedText(destinationName(0,d+1),title.removeFromTop(title.getHeight()/2),juce::Justification::centredLeft,1);
+            g.setColour(juce::Colour(0xff69e4e8));g.drawFittedText(juce::String(effective[d])+(d==0?" st":"%"),title,juce::Justification::centredLeft,1);
+            row.removeFromLeft(w*12/100+w*20/100+w*20/100+w*19/100);auto graph=row.reduced(5,3);
+            g.setColour(juce::Colour(0xff34414d));g.drawRect(graph);
+            if(owner>=0&&graph.getWidth()>2&&graph.getHeight()>2)
+            {
+                const int lo=PerformanceState::minimum(r),hi=PerformanceState::maximum(r),c=PerformanceState::curve(r);
+                auto point=[&](int v){const float f=PerformanceState::shaped(v,c)/127.0f;return juce::Point<float>(graph.getX()+graph.getWidth()*v/127.0f,graph.getBottom()-graph.getHeight()*(lo+(hi-lo)*f)/127.0f);};
+                juce::Path path;path.startNewSubPath(point(0));for(int v=1;v<=127;++v)path.lineTo(point(v));
+                g.setColour(juce::Colour(0xff32c5d5));g.strokePath(path,juce::PathStrokeType(1.2f));
+                auto pnt=point(p.performance.values[owner].load());g.fillEllipse(pnt.x-2,pnt.y-2,4,4);
+            }
+        }
+        g.setColour(juce::Colour(0xff81919f));g.setFont(10.0f);
+        g.drawFittedText(tr(u8"SOURCE | MIN / MAX : 0-127 | COURBE | VALEUR MODUL\u00c9E","SOURCE | MIN / MAX: 0-127 | CURVE | MODULATED VALUE"),body.reduced(8).removeFromBottom(14),juce::Justification::centredLeft,1);
     }
     juce::Rectangle<int> homeMacroPanel(juce::Rectangle<int> body) const
     {
@@ -1090,7 +1216,8 @@ private:
         g.drawFittedText("CH "+juce::String(trace.lastChannel.load()),stats.removeFromTop(line),juce::Justification::centredLeft,1);
         auto meter=stats.reduced(1,2);g.setColour(juce::Colour(0xff34414d));g.fillRoundedRectangle(meter.toFloat(),2);
         g.setColour(juce::Colour(input?0xff32c5d5:0xff48d2a4));g.fillRoundedRectangle(meter.withWidth(meter.getWidth()*juce::jlimit(0,127,trace.lastVelocity.load())/127).toFloat(),2);
-        drawTrace(g,r.reduced(2),trace,false,false);
+        auto mini=r.reduced(2);drawTrace(g,mini,trace,false,false);
+        g.setColour(juce::Colour(input?0xff32c5d5:0xff48d2a4));g.drawRoundedRectangle(mini.toFloat(),2,0.6f);
     }
     void drawHome(juce::Graphics& g,juce::Rectangle<int> r)
     {
@@ -1152,6 +1279,7 @@ private:
     void refreshLanguage()
     {
         displayedFrench = p.french.load();refreshMaps();
+        for(auto& c:matrixCurves)for(int i=0;i<3;++i)c.changeItemText(i+1,curveName(i));
         syncSource.changeItemText(1,tr(u8"H\u00f4te","Host"));syncSource.changeItemText(2,tr("Interne","Internal"));
         syncSource.setTooltip(tr("Source du tempo","Tempo source"));syncSignature.setTooltip(tr("Signature interne","Internal time signature"));syncGrid.setTooltip(tr("Division du Gate et du Swing","Gate and swing division"));
         tempo.setTooltip(tr("Tempo interne (BPM)","Internal tempo (BPM)"));tap.setTooltip(tr("Taper le tempo interne","Tap internal tempo"));refreshSync();
@@ -1297,7 +1425,7 @@ private:
     void timerCallback() override
     {
         if (displayedFrench != p.french.load()) refreshLanguage();
-        refreshSync();
+        refreshSync();if(matrixOpen)refreshMatrix();
         if(scale.getSelectedId()!=p.uiScale.load())
         {scale.setSelectedId(p.uiScale.load(),juce::dontSendNotification);applyScale();}
         bypass.setToggleState(p.performance.bypass.load(),juce::dontSendNotification);
@@ -1374,6 +1502,10 @@ private:
     int inputHold=0,outputHold=0;
     std::array<juce::Slider,4> macros,globalKnobs,centralMacros;
     std::array<juce::TextButton,4> mapButtons;
+    juce::TextButton matrixClose;juce::ComboBox matrixSource;
+    std::array<juce::ComboBox,4> matrixOwners,matrixCurves;
+    std::array<juce::Slider,4> matrixLow,matrixHigh;
+    bool matrixOpen=false,matrixDragging=false;int matrixFocus=0;
     bool globalDragging=false,globalLearning=false;
     bool displayedFrench = true;
 };

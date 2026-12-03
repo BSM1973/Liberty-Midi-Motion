@@ -256,6 +256,7 @@ int main(int argc,char** argv)
     {
         MotionEditor headerEditor(visualProcessor,headerDirectory);
         if(!headerEditor.qualifyMacroRouting(workflowReport)){std::cerr<<workflowReport.toStdString();return 65;}
+        if(!headerEditor.qualifyMatrixWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 70;}
         if(!headerEditor.qualifyWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 14;}
     }
     if(!headerDirectory.deleteRecursively())return 17;
@@ -303,6 +304,18 @@ int main(int argc,char** argv)
         const auto decoded=juce::ImageFileFormat::loadFrom(file);
         if(decoded.getBounds()!=image.getBounds()||!motionHasVisibleContent(decoded))return 24;
         ++total;
+    }
+    for(int i=0;i<6;++i)for(bool fr:{true,false})
+    {
+        juce::String report;
+        captureProcessor.performance.setDestination(0,0,12,100,1);
+        captureProcessor.performance.setDestination(0,1,0,127,2);
+        if(!editor.qualifyMatrix(widths[i],heights[i],fr,report,scales[i])){std::cerr<<report.toStdString();return 71;}
+        auto image=editor.createComponentSnapshot(editor.getLocalBounds());
+        if(!motionHasVisibleContent(image))return 72;
+        auto file=dir.getChildFile(juce::String(labels[i])+"-"+(fr?"fr":"en")+"-matrix.png");
+        {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 73;stream.flush();}
+        if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 74;
     }
     std::cout<<"Native child geometry checks and PNG captures: "<<total<<"; plus 4 context-menu item-render images\n";
     return total==24?0:6;
