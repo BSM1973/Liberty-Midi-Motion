@@ -1,0 +1,2 @@
+# SEQ probability qualification
+Independent QA based on green main v0.4.8 a9ec369. No production code change. 101 integer probability levels, 4096 steps each, xorshift reference decisions, exact ratchet count and timing, matching offs, statistical check at five standard deviations plus two events, no remaining roots. Mixed probabilities, muted steps, random direction and swing; compare the absolute note stream at buffers 6000, 127, 512 and 32. Report CSV. These tests are planned, not yet validated. No phase 0.5.
