@@ -66,3 +66,10 @@ target_compile_definitions(MotionVst3QA PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_WEB_
 target_link_libraries(MotionVst3QA PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
 add_dependencies(MotionVst3QA LibertyMidiMotion_VST3)
 add_test(NAME NativeVST3 COMMAND MotionVst3QA "${CMAKE_BINARY_DIR}/LibertyMidiMotion_artefacts/$<CONFIG>/VST3/Liberty MIDI Motion.vst3")
+
+juce_add_console_app(MotionArpReleaseQA PRODUCT_NAME "MotionArpReleaseQA")
+target_sources(MotionArpReleaseQA PRIVATE Tests/MotionArpReleaseQA.cpp)
+target_include_directories(MotionArpReleaseQA PRIVATE Source)
+target_compile_definitions(MotionArpReleaseQA PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(MotionArpReleaseQA PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
+add_test(NAME ArpReleaseMatrix COMMAND MotionArpReleaseQA)
