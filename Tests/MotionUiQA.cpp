@@ -319,6 +319,44 @@ int main(int argc,char** argv)
     auto arpProc=std::make_unique<MotionProcessor>();arpProc->setArp(arps);juce::MemoryBlock arpState;arpProc->getStateInformation(arpState);
     auto arpRestore=std::make_unique<MotionProcessor>();arpRestore->setStateInformation(arpState.getData(),(int)arpState.getSize());
     if(!(arpRestore->arpSettings()==arps))return 87;
+    std::cerr<<"[NativeGeometry] advanced arp modes and divisions"<<std::endl;
+    const int expected[9][6]={{60,64,67,60,64,67},{67,64,60,67,64,60},{60,64,67,64,60,64},{67,64,60,64,67,64},{0,0,0,0,0,0},{67,60,64,67,60,64},{0,0,0,0,0,0},{60,64,67,64,60,64},{60,64,67,67,64,60}};
+    for(int mode=0;mode<9;++mode)
+    {
+        auto unit=std::make_unique<MotionArpEngine>();unit->prepare();
+        MotionArpSettings a{true,4,1,mode,50};juce::MidiBuffer events;
+        for(int step=0;step<6;++step)
+        {
+            events.clear();if(step==0)for(int pitch:{67,60,64})events.addEvent(juce::MidiMessage::noteOn(2,pitch,(juce::uint8)100),0);
+            unit->process(events,6000,48000,120,step*.25,a,false,false);
+            int ons=0,offs=0;for(auto event:events){auto m=event.getMessage();if(m.isNoteOn()){++ons;const int n=m.getNoteNumber();if(mode==4||mode==6){if(n!=60&&n!=64&&n!=67)return 92;}else if(n!=expected[mode][step])return 93;if(event.samplePosition!=0)return 94;}if(m.isNoteOff()){++offs;if(event.samplePosition!=3000)return 95;}}
+            if(ons!=(mode==6?3:1)||offs!=ons)return 96;
+        }
+    }
+    for(int rate=0;rate<12;++rate)for(int oct=1;oct<=8;++oct)
+    {
+        auto unit=std::make_unique<MotionArpEngine>();unit->prepare();MotionArpSettings a{true,rate,oct,0,50};
+        const double q=MotionArpSettings::quarters[rate];const int span=(int)std::llround(q*24000);
+        for(int step=0;step<oct;++step){juce::MidiBuffer events;if(step==0)events.addEvent(juce::MidiMessage::noteOn(1,36,(juce::uint8)100),0);unit->process(events,span,48000,120,step*q,a,false,false);int ons=0;for(auto event:events)if(event.getMessage().isNoteOn()){++ons;if(event.getMessage().getNoteNumber()!=36+step*12||event.samplePosition!=0)return 97;}if(ons!=1)return 98;}
+    }
+    auto retainedArp=std::make_unique<MotionArpEngine>();retainedArp->prepare();
+    MotionArpSettings retained{true,4,1,0,50,true,false,true};
+    arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);arpMidi.addEvent(juce::MidiMessage::noteOff(1,60),10);
+    retainedArp->process(arpMidi,6000,48000,120,0,retained,false,false);if(retainedArp->heldKeys.load()!=1)return 99;
+    retained.hold=false;arpMidi.clear();retainedArp->process(arpMidi,6000,48000,120,.25,retained,false,false);if(retainedArp->heldKeys.load()!=0)return 100;
+    retained.latch=true;arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);arpMidi.addEvent(juce::MidiMessage::noteOff(1,60),10);
+    retainedArp->process(arpMidi,6000,48000,120,.5,retained,false,false);if(retainedArp->heldKeys.load()!=1)return 101;
+    arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::noteOn(1,65,(juce::uint8)100),0);
+    retainedArp->process(arpMidi,6000,48000,120,.75,retained,false,false);if(retainedArp->heldKeys.load()!=1||retainedArp->playedNote.load()!=65)return 102;
+    retained.latch=false;arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::controllerEvent(1,64,127),0);arpMidi.addEvent(juce::MidiMessage::noteOff(1,65),10);
+    retainedArp->process(arpMidi,6000,48000,120,1,retained,false,false);if(retainedArp->heldKeys.load()!=1)return 103;
+    arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::controllerEvent(1,64,0),0);retainedArp->process(arpMidi,6000,48000,120,1.25,retained,false,false);if(retainedArp->heldKeys.load()!=0)return 104;
+    retained.mode=8;retained.hold=true;retained.latch=true;if(!(MotionArpSettings::unpack(retained.pack())==retained))return 105;
+    // Remaining gate duration follows tempo changes.
+    auto tempoArp=std::make_unique<MotionArpEngine>();tempoArp->prepare();arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);
+    tempoArp->process(arpMidi,1000,48000,120,0,{true,4,1,0,50},false,false);
+    arpMidi.clear();tempoArp->process(arpMidi,4800,48000,60,1000.0/24000,{true,4,1,0,50},false,false);
+    bool retimedArp=false;for(auto e:arpMidi)retimedArp|=e.getMessage().isNoteOff()&&e.samplePosition==4000;if(!retimedArp)return 106;
     std::cerr<<"[NativeGeometry] editor and presets"<<std::endl;
     auto visualProcessorStorage=std::make_unique<MotionProcessor>();auto& visualProcessor=*visualProcessorStorage;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
@@ -393,6 +431,13 @@ int main(int argc,char** argv)
         auto file=dir.getChildFile(juce::String(labels[i])+"-"+(fr?"fr":"en")+"-matrix.png");
         {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 73;stream.flush();}
         if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 74;
+    }
+    captureProcessor.setArp({true,4,3,0,70});
+    for(int i=0;i<64;++i)
+    {
+        juce::MidiBuffer events;
+        if(i==0)for(int note:{48,52,55})events.addEvent(juce::MidiMessage::noteOn(1,note,(juce::uint8)100),0);
+        captureProcessor.processBlock(captureAudio,events);
     }
     for(int i=0;i<6;++i)for(bool fr:{true,false})
     {

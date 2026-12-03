@@ -6,126 +6,172 @@
 #include <cstdint>
 #include <limits>
 
-// Monophonic arpeggiator. Original channels are retained. Fixed audio-thread storage.
+// Bounded event-driven arpeggiator. One output per step except chord mode.
 class MotionArpEngine
 {
-    struct Key{int count=0,velocity=1;std::uint64_t order=0;};
+    struct Key{int count=0,velocity=1;bool selected=false;std::uint64_t order=0;};
     struct Candidate{int note=0,ch=1,velocity=1,oct=0;std::uint64_t order=0;};
     std::array<Key,2048> held{};
     std::array<Candidate,16384> choices{};
+    std::array<Candidate,512> sounding{};
+    std::array<bool,16> sustain{};
     std::uint64_t order=0,index=0;
     std::uint32_t random=0x5c82a491u;
-    int soundingNote=-1,soundingChannel=1,heldCount=0;
+    int soundingCount=0,heldCount=0,physicalCount=0,choiceCount=0;
     std::int64_t cursor=0,offAt=0;
-    bool wasEnabled=false,prepared=false,resetPending=false;
+    bool wasEnabled=false,prepared=false,resetPending=false,dirty=true,previousHold=false,previousLatch=false;
     int previousMode=-1,previousOctaves=0;
+    double previousBpm=0;
     juce::MidiBuffer scratch;
-    void release(int pos)
+    void select(Key& k,bool value)
+    {if(k.selected!=value){heldCount+=value?1:-1;k.selected=value;dirty=true;}}
+    void release(int pos,int channel=0)
     {
-        if(soundingNote>=0)scratch.addEvent(juce::MidiMessage::noteOff(soundingChannel,soundingNote),pos);
-        soundingNote=-1;
+        int keep=0;
+        for(int i=0;i<soundingCount;++i)
+        {
+            const auto c=sounding[i];
+            if(channel==0||c.ch==channel)scratch.addEvent(juce::MidiMessage::noteOff(c.ch,c.note),pos);
+            else sounding[keep++]=c;
+        }
+        soundingCount=keep;
     }
     void clear(int channel=0)
     {
-        if(channel==0){for(auto& k:held)k=Key{};heldCount=0;index=0;}
-        else for(int n=0;n<128;++n){auto& k=held[(channel-1)*128+n];if(k.count>0)--heldCount;k=Key{};}
+        for(int ch=1;ch<=16;++ch)if(channel==0||ch==channel)
+        {
+            sustain[ch-1]=false;
+            for(int n=0;n<128;++n){auto& k=held[(ch-1)*128+n];if(k.count>0)--physicalCount;select(k,false);k=Key{};}
+        }
         if(!heldCount)index=0;
+    }
+    void prune(const MotionArpSettings& a,bool replaceLatch=false)
+    {
+        for(int ch=1;ch<=16;++ch)for(int n=0;n<128;++n)
+        {
+            auto& k=held[(ch-1)*128+n];
+            if(k.count==0&&(replaceLatch||(!a.hold&&!a.latch&&!sustain[ch-1])))select(k,false);
+        }
+    }
+    void rebuild(const MotionArpSettings& a)
+    {
+        if(!dirty)return;choiceCount=0;
+        for(int pitch=0;pitch<128;++pitch)for(int oct=0;oct<a.octaves&&oct*12<=pitch;++oct)for(int ch=1;ch<=16;++ch)
+        {
+            const auto& k=held[(ch-1)*128+pitch-oct*12];
+            if(k.selected)choices[choiceCount++]={pitch,ch,k.velocity,oct,k.order};
+        }
+        if(a.mode==5)std::sort(choices.begin(),choices.begin()+choiceCount,[](const Candidate& x,const Candidate& y){return x.oct!=y.oct?x.oct<y.oct:x.order!=y.order?x.order<y.order:x.ch<y.ch;});
+        dirty=false;
+    }
+    void emit(const Candidate& c,int pos)
+    {
+        if(soundingCount>=512)return;
+        scratch.addEvent(juce::MidiMessage::noteOn(c.ch,c.note,(juce::uint8)c.velocity),pos);
+        sounding[soundingCount++]=c;playedNote.store(c.note);
     }
     void step(int pos,std::int64_t t,double stepSamples,const MotionArpSettings& a)
     {
         release(pos);
         if(!heldCount)return;
-        int n=0;
-        for(int pitch=0;pitch<128;++pitch)for(int oct=0;oct<a.octaves&&oct*12<=pitch;++oct)for(int ch=1;ch<=16;++ch)
+        if(a.mode==6)
         {
-            const auto& k=held[(ch-1)*128+pitch-oct*12];
-            if(k.count>0)choices[n++]={pitch,ch,k.velocity,oct,k.order};
+            const int oct=(int)(index%(unsigned)a.octaves);
+            for(int pitch=0;pitch+oct*12<128;++pitch)for(int ch=1;ch<=16;++ch)
+            {
+                const auto& k=held[(ch-1)*128+pitch];
+                if(k.selected)emit({pitch+oct*12,ch,k.velocity,oct,k.order},pos);
+            }
         }
-        if(!n)return;
-        int which=0;
-        if(a.mode==5)
+        else
         {
-            std::sort(choices.begin(),choices.begin()+n,[](const Candidate& x,const Candidate& y){return x.oct!=y.oct?x.oct<y.oct:x.order!=y.order?x.order<y.order:x.ch<y.ch;});
-            which=(int)(index%(std::uint64_t)n);
+            rebuild(a);const int n=choiceCount;if(!n)return;
+            int which=0;
+            if(a.mode==4){random^=random<<13;random^=random>>17;random^=random<<5;which=(int)(random%(unsigned)n);}
+            else if(a.mode==2||a.mode==3||a.mode==7||a.mode==8)
+            {
+                // Exclusive: endpoints once. Inclusive: endpoints repeated.
+                const bool inclusive=a.mode==8;
+                const int cycle=inclusive?2*n:std::max(1,n*2-2),phase=(int)(index%(unsigned)cycle);
+                which=phase<n?phase:(inclusive?cycle-1-phase:cycle-phase);
+                if(a.mode==3)which=n-1-which;
+            }
+            else {which=(int)(index%(unsigned)n);if(a.mode==1)which=n-1-which;}
+            emit(choices[which],pos);
         }
-        else if(a.mode==4)
-        {
-            random^=random<<13;random^=random>>17;random^=random<<5;which=(int)(random%(unsigned)n);
-        }
-        else if(a.mode==2||a.mode==3)
-        {
-            const int cycle=std::max(1,n*2-2),phase=(int)(index%(std::uint64_t)cycle);
-            which=phase<n?phase:cycle-phase;if(a.mode==3)which=n-1-which;
-        }
-        else {which=(int)(index%(std::uint64_t)n);if(a.mode==1)which=n-1-which;}
-        const auto c=choices[which];++index;
-        scratch.addEvent(juce::MidiMessage::noteOn(c.ch,c.note,(juce::uint8)c.velocity),pos);
-        soundingNote=c.note;soundingChannel=c.ch;offAt=t+std::max<std::int64_t>(1,(std::int64_t)std::llround(stepSamples*a.gate/100.0));
-        playedNote.store(c.note);playedStep.store((int)((index-1)%32));
+        ++index;offAt=t+std::max<std::int64_t>(1,(std::int64_t)std::llround(stepSamples*a.gate/100.0));
+        playedStep.store((int)((index-1)%32));
     }
 public:
     std::atomic<int> playedNote{-1},playedStep{-1},heldKeys{0};
-    void prepare(){scratch.ensureSize(65536);resetPending=prepared&&wasEnabled;prepared=true;}
+    void prepare(){scratch.ensureSize(65536);resetPending=prepared&&wasEnabled;prepared=true;previousBpm=0;}
     void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,MotionArpSettings a,bool bypass,bool discontinuity)
     {
         if(samples<=0)return;
-        a.sanitize();const bool enabled=a.enabled&&!bypass;
-        const bool transition=enabled!=wasEnabled;
+        a.sanitize();const bool enabled=a.enabled&&!bypass,transition=enabled!=wasEnabled;
         if(!enabled&&!wasEnabled&&!resetPending){cursor+=samples;return;}
         scratch.clear();
         if(transition||discontinuity||resetPending)
         {
             release(0);clear();playedNote.store(-1);playedStep.store(-1);
-            // Stop the previous mode's notes and cancel downstream deferred voices.
             for(int ch=1;ch<=16;++ch){scratch.addEvent(juce::MidiMessage::allNotesOff(ch),0);scratch.addEvent(juce::MidiMessage::allSoundOff(ch),0);}
         }
         resetPending=false;wasEnabled=enabled;
-        if(!enabled)
-        {
-            for(auto e:midi)scratch.addEvent(e.getMessage(),e.samplePosition);
-            midi.swapWith(scratch);heldKeys.store(0);cursor+=samples;return;
-        }
-        if(a.mode!=previousMode||a.octaves!=previousOctaves){index=0;previousMode=a.mode;previousOctaves=a.octaves;}
+        if(!enabled){for(auto e:midi)scratch.addEvent(e.getMessage(),e.samplePosition);midi.swapWith(scratch);heldKeys.store(0);cursor+=samples;return;}
+        if(a.mode!=previousMode||a.octaves!=previousOctaves){index=0;previousMode=a.mode;previousOctaves=a.octaves;dirty=true;}
+        if(a.hold!=previousHold||a.latch!=previousLatch){prune(a);previousHold=a.hold;previousLatch=a.latch;}
+        if(!heldCount){release(0);index=0;playedNote.store(-1);playedStep.store(-1);}
+        bpm=std::clamp(bpm,20.0,400.0);sampleRate=std::max(1.0,sampleRate);
+        if(soundingCount&&previousBpm>0&&offAt>cursor&&!discontinuity&&bpm!=previousBpm)
+            offAt=cursor+std::max<std::int64_t>(1,(std::int64_t)std::llround((offAt-cursor)*previousBpm/bpm));
+        previousBpm=bpm;
         const double qStep=MotionArpSettings::quarters[(size_t)a.rate];
-        const double perSample=std::clamp(bpm,20.0,400.0)/(60.0*sampleRate),stepSamples=qStep/perSample;
+        const double perSample=bpm/(60.0*sampleRate),stepSamples=qStep/perSample;
         if(!std::isfinite(quarter))quarter=cursor*perSample;
         double nextQ=std::ceil(quarter/qStep-1e-9)*qStep;
-        auto nextPosition=[&](){return (int)std::max(0.0,std::ceil((nextQ-quarter)/perSample-1e-7));};
+        auto nextPosition=[&](){return (int)std::clamp(std::ceil((nextQ-quarter)/perSample-1e-7),0.0,(double)std::numeric_limits<int>::max());};
         int next=nextPosition();
         auto it=midi.begin(),end=midi.end();
-        for(int pos=0;pos<samples;++pos)
+        int pos=0;
+        while(pos<samples)
         {
             const auto t=cursor+pos;
-            if(soundingNote>=0&&offAt<=t)release(pos);
+            if(soundingCount&&offAt<=t)release(pos);
             while(it!=end&&(*it).samplePosition<=pos)
             {
                 const auto m=(*it).getMessage();++it;
                 const int ch=m.getChannel();
-                if(m.isAllNotesOff()||m.isAllSoundOff())
-                {
-                    if(soundingNote>=0&&soundingChannel==ch)release(pos);
-                    clear(ch);scratch.addEvent(m,pos);
-                }
+                if(m.isAllNotesOff()||m.isAllSoundOff()){release(pos,ch);clear(ch);scratch.addEvent(m,pos);}
                 else if(m.isNoteOn())
                 {
+                    if(!physicalCount){if(a.latch)prune(a,true);if(a.retrigger||!heldCount)index=0;}
                     auto& k=held[(ch-1)*128+m.getNoteNumber()];
-                    if(k.count==0){++heldCount;k.order=++order;}k.count=std::min(k.count+1,65535);k.velocity=m.getVelocity();
+                    if(k.count==0){++physicalCount;k.order=++order;}k.count=std::min(k.count+1,65535);k.velocity=m.getVelocity();select(k,true);dirty=true;
                 }
                 else if(m.isNoteOff())
                 {
                     auto& k=held[(ch-1)*128+m.getNoteNumber()];
-                    if(k.count>0&&--k.count==0)--heldCount;
-                    if(!heldCount){release(pos);index=0;playedNote.store(-1);playedStep.store(-1);}
+                    if(k.count>0&&--k.count==0){--physicalCount;if(!a.hold&&!a.latch&&!sustain[ch-1])select(k,false);}
                 }
-                else scratch.addEvent(m,pos);
+                else if(m.isController()&&m.getControllerNumber()==64&&ch>=1&&ch<=16)
+                {
+                    // In active ARP, CC64 sustains the input chord, not generated gate tails.
+                    sustain[ch-1]=m.getControllerValue()>=64;if(!sustain[ch-1])prune(a);
+                }
+                else
+                {
+                    if(m.isController()&&m.getControllerNumber()==121&&ch>=1&&ch<=16){sustain[ch-1]=false;prune(a);}
+                    scratch.addEvent(m,pos);
+                }
             }
-            if(pos>=next)
-            {
-                if(heldCount)step(pos,t,stepSamples,a);
-                nextQ+=qStep;next=nextPosition();
-            }
+            if(!heldCount){release(pos);index=0;playedNote.store(-1);playedStep.store(-1);}
+            if(pos>=next){if(heldCount)step(pos,t,stepSamples,a);nextQ+=qStep;next=nextPosition();}
+            int upcoming=samples;
+            if(it!=end)upcoming=std::min(upcoming,(*it).samplePosition);
+            upcoming=std::min(upcoming,next);
+            if(soundingCount)upcoming=std::min(upcoming,(int)std::clamp<std::int64_t>(offAt-cursor,0,samples));
+            pos=std::max(pos+1,upcoming);
         }
-        heldKeys.store(heldCount);
-        midi.swapWith(scratch);cursor+=samples;
+        heldKeys.store(heldCount);midi.swapWith(scratch);cursor+=samples;
     }
 };
