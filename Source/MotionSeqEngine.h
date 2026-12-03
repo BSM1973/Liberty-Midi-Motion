@@ -53,7 +53,7 @@ public:
     std::atomic<int> retainedKeys{0};std::array<std::atomic<unsigned>,16> visualSteps{};
     MotionSeqEngine()noexcept{clearVisual();}
     void prepare(){scratch.ensureSize(65536);pending=prepared&&enabledBefore;prepared=true;previousBpm=0;previousEndQ=std::numeric_limits<double>::quiet_NaN();}
-    void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,const MotionSeqSettings& requested,bool bypass,bool reset,double barQuarter=0,double barOrigin=0)
+    void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,const MotionSeqSettings& requested,bool bypass,bool reset,double barQuarter=0,double barOrigin=0,unsigned inputPedalMask=0)
     {
         if(samples<=0)return;const bool enabled=requested.enabled&&!bypass;
         if(!enabled&&!enabledBefore&&!pending){cursor+=samples;return;}
@@ -61,6 +61,7 @@ public:
         if(enabled!=enabledBefore||reset||pending)
         {
             release(0);clear();clearVisual();retainedKeys.store(0);playedStep.store(-1);playingSlot.store(-1);lastBar=std::numeric_limits<double>::quiet_NaN();previousEndQ=std::numeric_limits<double>::quiet_NaN();activePattern=requested;
+            if(enabled)for(int ch=1;ch<=16;++ch)sustain[ch-1]=(inputPedalMask&(1u<<(ch-1)))!=0;
             for(int ch=1;ch<=16;++ch){scratch.addEvent(juce::MidiMessage::allNotesOff(ch),0);scratch.addEvent(juce::MidiMessage::allSoundOff(ch),0);}
         }
         enabledBefore=enabled;pending=false;

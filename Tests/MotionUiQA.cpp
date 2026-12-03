@@ -836,6 +836,40 @@ int main(int argc,char** argv)
         if(proc->arpEngine.heldKeys.load()!=0||proc->seqEngine.retainedKeys.load()!=0||proc->globalEngine.allocatedVoices()!=0)return 269;
         proc->performance.setBypass(false);ev.clear();proc->processBlock(audio,ev);for(auto event:ev)if(event.getMessage().isNoteOn())return 270;
     }
+    std::cerr<<"[NativeGeometry] physical sustain across engine activation"<<std::endl;
+    for(int channel:{1,8,16})for(int source:{0,1,2})for(int destination:{1,2})
+    {
+        if(source==destination)continue;
+        auto proc=std::make_unique<MotionProcessor>();proc->prepareToPlay(48000,6000);proc->setSync({true,12000,44,16});
+        MotionArpSettings arp{source==1,4,1,0,50};MotionSeqSettings seq;seq.enabled=source==2;for(auto& x:seq.steps){x.pitch=7;x.gate=50;}
+        proc->setArp(arp);proc->setSeq(seq);
+        juce::AudioBuffer<float> audio(1,6000);juce::MidiBuffer ev;
+        ev.addEvent(juce::MidiMessage::controllerEvent(channel,64,127),0);proc->processBlock(audio,ev);
+        arp.enabled=destination==1;seq.enabled=destination==2;proc->setArp(arp);proc->setSeq(seq);
+        ev.clear();ev.addEvent(juce::MidiMessage::noteOn(channel,60,(juce::uint8)100),0);ev.addEvent(juce::MidiMessage::noteOff(channel,60),20);
+        proc->processBlock(audio,ev);
+        auto retained=[&](){return destination==1?proc->arpEngine.heldKeys.load():proc->seqEngine.retainedKeys.load();};
+        if(retained()!=1){std::cerr<<"Sustain activation source "<<source<<" dest "<<destination<<" channel "<<channel<<std::endl;return 271;}
+        int ons=0;for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOn()){if(m.getChannel()!=channel||m.getNoteNumber()!=(destination==1?60:67))return 272;++ons;}if(m.isController()&&m.getControllerNumber()==64&&m.getControllerValue()>=64)return 273;}
+        if(ons!=1)return 274;
+        ev.clear();proc->processBlock(audio,ev);ons=0;for(auto event:ev)if(event.getMessage().isNoteOn())++ons;if(ons!=1||retained()!=1)return 275;
+        ev.clear();ev.addEvent(juce::MidiMessage::controllerEvent(channel,64,0),0);proc->processBlock(audio,ev);
+        if(retained()!=0||proc->globalEngine.allocatedVoices()!=0)return 276;
+        for(auto event:ev)if(event.getMessage().isNoteOn())return 277;
+    }
+    std::cerr<<"[NativeGeometry] engine cleanup isolation with sounding notes"<<std::endl;
+    for(bool startArp:{false,true})
+    {
+        auto proc=std::make_unique<MotionProcessor>();proc->prepareToPlay(48000,256);proc->setSync({true,12000,44,16});
+        MotionArpSettings arp{startArp,4,1,0,100};MotionSeqSettings seq;seq.enabled=!startArp;for(auto& x:seq.steps){x.pitch=7;x.gate=100;}
+        proc->setArp(arp);proc->setSeq(seq);
+        juce::AudioBuffer<float> audio(1,256);juce::MidiBuffer ev;ev.addEvent(juce::MidiMessage::noteOn(2,60,(juce::uint8)100),0);proc->processBlock(audio,ev);
+        arp.enabled=!startArp;seq.enabled=startArp;proc->setArp(arp);proc->setSeq(seq);
+        ev.clear();ev.addEvent(juce::MidiMessage::noteOn(2,62,(juce::uint8)100),17);proc->processBlock(audio,ev);
+        bool cleanup=false;for(auto event:ev){const auto m=event.getMessage();if(m.getChannel()==2&&(m.isAllSoundOff()||m.isNoteOff())&&event.samplePosition==0)cleanup=true;if(m.isNoteOn())return 278;}
+        if(!cleanup||proc->globalEngine.allocatedVoices()!=0||(startArp?proc->seqEngine.retainedKeys.load():proc->arpEngine.heldKeys.load())!=1)return 279;
+        proc->performance.setBypass(true);ev.clear();proc->processBlock(audio,ev);if(proc->globalEngine.allocatedVoices()!=0||proc->seqEngine.retainedKeys.load()!=0||proc->arpEngine.heldKeys.load()!=0)return 280;
+    }
     std::cerr<<"[NativeGeometry] SEQ 60-second combined endurance"<<std::endl;
     juce::String seqEndurance="buffer_samples,simulated_seconds,blocks,mean_us,max_us,over_budget,note_on,note_off,slot_switches,remaining_voices\n";
     for(int buffer:{32,64})

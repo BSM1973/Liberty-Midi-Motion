@@ -31,6 +31,7 @@ public:
     MotionGlobalEngine globalEngine;
     MotionArpEngine arpEngine;
     MotionSeqEngine seqEngine;
+    unsigned inputPedalMask=0;juce::MidiBuffer engineCleanup;
     mutable std::mutex seqWriter;
     MotionSeqBank seqBankData=motionDefaultSeqBank();
     std::atomic<unsigned> seqHead{0},seqFeel{0};std::atomic<std::uint64_t> seqEpoch{0};std::array<std::atomic<unsigned>,16> seqSteps{};
@@ -113,7 +114,7 @@ public:
     std::atomic<int> channel{1}, pitch{8192}, modulation{0};
     std::atomic<bool> panicRequested{false}, pitchDirty{false}, modDirty{false};
     const juce::String getName() const override { return "Liberty MIDI Motion"; }
-    void prepareToPlay(double rate, int block) override {traceSampleRate=rate>0?rate:44100.0;globalEngine.prepare(block);arpEngine.prepare();seqEngine.prepare();clock=MotionClock{};}
+    void prepareToPlay(double rate, int block) override {traceSampleRate=rate>0?rate:44100.0;globalEngine.prepare(block);arpEngine.prepare();seqEngine.prepare();clock=MotionClock{};inputPedalMask=0;engineCleanup.ensureSize(65536);}
     void releaseResources() override {}
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
@@ -180,8 +181,30 @@ public:
         updateAudioArp();updateAudioSeq();
         const int numerator=transport.numerator.load(),denominator=transport.denominator.load();
         const double barQ=4.0*(numerator>0&&numerator<=64?numerator:4)/(denominator>0&&denominator<=64?denominator:4);
-        arpEngine.process(midi,samples,traceSampleRate,bpm>0?bpm/100.0:120.0,blockQuarter,audioArp,performance.bypass.load()||audioSeq.enabled,syncReset,audioPattern,barQ,blockBarOrigin);
-        seqEngine.process(midi,samples,traceSampleRate,bpm>0?bpm/100.0:120.0,blockQuarter,audioSeq,performance.bypass.load(),syncReset,barQ,blockBarOrigin);
+        // Keep physical pedal state independently of the engines' generated cleanup.
+        // On transition, seed the incoming engine with the state at block entry, not future events.
+        const unsigned pedalsAtStart=inputPedalMask;
+        for(auto event:midi)
+        {
+            const auto m=event.getMessage();const int ch=m.getChannel();
+            if(ch<1||ch>16)continue;
+            const unsigned bit=1u<<(ch-1);
+            if(m.isController()&&m.getControllerNumber()==64)
+            {if(m.getControllerValue()>=64)inputPedalMask|=bit;else inputPedalMask&=~bit;}
+            else if(m.isAllNotesOff()||m.isAllSoundOff()||(m.isController()&&m.getControllerNumber()==121))inputPedalMask&=~bit;
+        }
+        const bool bypass=performance.bypass.load(),seqActive=audioSeq.enabled&&!bypass,arpActive=audioArp.enabled&&!bypass&&!seqActive;
+        const double tempo=bpm>0?bpm/100.0:120.0;
+        auto processArp=[&](juce::MidiBuffer& data,bool disabled){arpEngine.process(data,samples,traceSampleRate,tempo,blockQuarter,audioArp,disabled,syncReset,audioPattern,barQ,blockBarOrigin,pedalsAtStart);};
+        auto processSeq=[&](juce::MidiBuffer& data,bool disabled){seqEngine.process(data,samples,traceSampleRate,tempo,blockQuarter,audioSeq,disabled,syncReset,barQ,blockBarOrigin,pedalsAtStart);};
+        engineCleanup.clear();
+        // Flush the outgoing engine separately: its synthetic panic must not be interpreted
+        // as musician input by the incoming engine. Deliver cleanup before new events.
+        if(seqActive){processArp(engineCleanup,true);processSeq(midi,false);}
+        else if(arpActive){processSeq(engineCleanup,true);processArp(midi,false);}
+        else{processArp(midi,true);processSeq(midi,true);}
+        if(!engineCleanup.isEmpty())
+        {engineCleanup.addEvents(midi,0,samples,0);midi.swapWith(engineCleanup);}
         globalEngine.process(midi,samples,traceSampleRate,bpm>0?bpm/100.0:120.0,blockQuarter,performance.effectiveGlobals(),performance.bypass.load(),syncDivision.load(),syncReset);
         for (const auto metadata : midi)
         {

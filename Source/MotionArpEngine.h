@@ -142,7 +142,7 @@ public:
     std::atomic<int> visualLength{16};
     MotionArpEngine()noexcept{clearVisual();}
     void prepare(){scratch.ensureSize(65536);resetPending=prepared&&wasEnabled;prepared=true;previousBpm=0;previousEndQ=std::numeric_limits<double>::quiet_NaN();}
-    void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,MotionArpSettings a,bool bypass,bool discontinuity,MotionArpPattern pattern={},double barQuarter=0,double barOrigin=0)
+    void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,MotionArpSettings a,bool bypass,bool discontinuity,MotionArpPattern pattern={},double barQuarter=0,double barOrigin=0,unsigned inputPedalMask=0)
     {
         if(samples<=0)return;
         a.sanitize();pattern.sanitize();const bool enabled=a.enabled&&!bypass,transition=enabled!=wasEnabled;
@@ -151,6 +151,7 @@ public:
         if(transition||discontinuity||resetPending)
         {
             release(0);clear();clearVisual();playedNote.store(-1);playedStep.store(-1);previousPattern=-1;lastBar=std::numeric_limits<double>::quiet_NaN();previousEndQ=std::numeric_limits<double>::quiet_NaN();playingPattern.store(-1);
+            if(enabled)for(int ch=1;ch<=16;++ch)sustain[ch-1]=(inputPedalMask&(1u<<(ch-1)))!=0;
             for(int ch=1;ch<=16;++ch){scratch.addEvent(juce::MidiMessage::allNotesOff(ch),0);scratch.addEvent(juce::MidiMessage::allSoundOff(ch),0);}
         }
         resetPending=false;wasEnabled=enabled;
