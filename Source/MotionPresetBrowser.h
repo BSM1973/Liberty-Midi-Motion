@@ -16,6 +16,20 @@ public:
     juce::String presetName(int i) const {return i>=0&&i<count()?entries[(size_t)i].name:juce::String();}
     juce::String presetId(int i) const {return i>=0&&i<count()?entries[(size_t)i].id:juce::String();}
     MotionSnapshot presetState(int i) const {return i>=0&&i<count()?entries[(size_t)i].state:MotionSnapshot{};}
+    void focusSaveName(){name.grabKeyboardFocus();}
+    bool isFavorite(int i) const {return i>=0&&i<count()&&favorites.contains(entries[(size_t)i].id);}
+    bool toggleFavorite(int i)
+    {
+        if(i<0||i>=count())return false;
+        const auto id=entries[(size_t)i].id;
+        // Reload the persisted list before toggling to avoid stale state in another editor.
+        favorites.clear();favorites.addLines(directory().getChildFile("favorites.txt").loadFileAsString());
+        const auto previous=favorites;
+        if(favorites.contains(id))favorites.removeString(id);else favorites.add(id);
+        const bool ok=writeFavorites();
+        if(!ok){favorites=previous;status.setText(tr("Erreur favoris","Favorites write failed"),juce::dontSendNotification);}
+        refresh();return ok;
+    }
     bool qualifyStorage(juce::String& report)
     {
         if(isolatedDirectory==juce::File()){report+="Test directory required";return false;}
@@ -37,11 +51,14 @@ public:
         load=[&](int i){loaded=presetState(i)==sample;};
         loadSelection();load={};
         if(!loaded){report+="Browser load";return false;}
+        const int index=(int)(selected()-entries.data());
+        if(!toggleFavorite(index)||isFavorite(index)){report+="Header favorite removal";return false;}
+        if(!toggleFavorite(index)||!isFavorite(index)){report+="Header favorite restore";return false;}
         search.setText("nonexistent QA entry",false);refresh();
         if(!visible.empty()||loadButton.isEnabled()){report+="Empty result";return false;}
         return true;
     }
-    bool qualify(juce::String& report) const {return motionCheckChildren(*this,report)&&motionCheckButtonText(*this,report);}
+    bool qualify(juce::String& report) const {return motionCheckChildren(*this,report)&&motionCheckButtonText(*this,report)&&motionCheckComboText(filter,report)&&detail.getHeight()>=64;}
     std::function<void()> close;
     explicit MotionPresetBrowser(juce::File testDirectory=juce::File()) : isolatedDirectory(std::move(testDirectory))
     {
@@ -61,11 +78,7 @@ public:
         detail.setColour(juce::Label::textColourId,juce::Colour(0xffeffcfd));
         loadButton.onClick=[this]{loadSelection();};
         favorite.onClick=[this]{
-            if(auto* e=selected()){
-                if(favorites.contains(e->id)) favorites.removeString(e->id); else favorites.add(e->id);
-                if(!writeFavorites()) status.setText(tr("Erreur favoris","Favorites write failed"),juce::dontSendNotification);
-                refresh();
-            }
+            if(auto* e=selected())toggleFavorite((int)(e-entries.data()));
         };
         save.onClick=[this]{saveUser();};
         closeButton.onClick=[this]{if(close) close();};
@@ -116,18 +129,19 @@ public:
     }
     void resized() override
     {
-        auto r=getLocalBounds().reduced(10);
-        auto top=r.removeFromTop(34);closeButton.setBounds(top.removeFromRight(32).reduced(2));
+        const bool compact=getHeight()<310;
+        auto r=getLocalBounds().reduced(compact?6:10);
+        auto top=r.removeFromTop(compact?27:34);closeButton.setBounds(top.removeFromRight(32).reduced(2));
         filter.setBounds(top.removeFromRight(top.getWidth()/5).reduced(2));
         search.setBounds(top.removeFromRight(top.getWidth()*3/4).reduced(2));
         r.removeFromTop(4);
-        auto bottom=r.removeFromBottom(34);save.setBounds(bottom.removeFromRight(110).reduced(2));
+        auto bottom=r.removeFromBottom(compact?27:34);save.setBounds(bottom.removeFromRight(110).reduced(2));
         name.setBounds(bottom.removeFromRight(bottom.getWidth()/2).reduced(2)); status.setBounds(bottom.reduced(2));
         auto left=r.removeFromLeft(r.getWidth()*20/100).reduced(3);
         left.removeFromTop(20);categories.setBounds(left);
         categories.setRowHeight(juce::jlimit(15,38,left.getHeight()/15));
         auto right=r.removeFromRight(r.getWidth()*33/100).reduced(3);
-        auto buttons=right.removeFromBottom(32);
+        auto buttons=right.removeFromBottom(compact?26:32);
         favorite.setBounds(buttons.removeFromRight(75).reduced(2));loadButton.setBounds(buttons.reduced(2));
         right.removeFromTop(20);detail.setBounds(right.reduced(5));
         r=r.reduced(3);r.removeFromTop(20);list.setBounds(r);list.setRowHeight(juce::jlimit(22,38,getHeight()/18));
@@ -152,16 +166,17 @@ public:
         auto* e=selected();
         if(e)
         {
-            area=area.reduced(8);
-            g.setColour(juce::Colour(0xffeffcfd));g.setFont(19.0f);
-            g.drawFittedText(e->name,area.removeFromTop(25),juce::Justification::centredLeft,1);
-            g.setColour(juce::Colour(0xffb7a16e));g.setFont(12.0f);
-            g.drawFittedText(categoryLabel(e->category),area.removeFromTop(17),juce::Justification::centredLeft,1);
-            const int rowHeight=juce::jlimit(12,30,(area.getHeight()-20)/5);
+            const bool small=area.getHeight()<155;
+            area=area.reduced(small?3:8);
+            g.setColour(juce::Colour(0xffeffcfd));g.setFont(small?13.0f:19.0f);
+            g.drawFittedText(e->name,area.removeFromTop(small?15:25),juce::Justification::centredLeft,1);
+            g.setColour(juce::Colour(0xffb7a16e));g.setFont(small?10.0f:12.0f);
+            g.drawFittedText(categoryLabel(e->category),area.removeFromTop(small?12:17),juce::Justification::centredLeft,1);
+            const int rowHeight=juce::jlimit(1,30,area.getHeight()/5);
             for(int i=0;i<4;++i)
             {
-                auto row=area.removeFromTop(rowHeight).reduced(0,2);
-                g.setColour(juce::Colour(0xffeffcfd));g.setFont(11.0f);
+                auto row=area.removeFromTop(rowHeight).reduced(0,small?0:2);
+                g.setColour(juce::Colour(0xffeffcfd));g.setFont(small?10.0f:11.0f);
                 g.drawFittedText("CC "+juce::String(20+i),row.removeFromLeft(40),juce::Justification::centredLeft,1);
                 g.drawFittedText(juce::String(e->state.values[i]),row.removeFromRight(27),juce::Justification::centredRight,1);
                 auto bar=row.reduced(3,juce::jmax(1,row.getHeight()/4));

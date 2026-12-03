@@ -13,6 +13,7 @@ struct PerformanceState
     static constexpr Values outputCC{20,21,22,23};
     std::array<std::atomic<int>,4> values{}, routes{};
     std::atomic<int> learnTarget{-1};
+    std::atomic<unsigned> learnSerial{0};
     std::atomic<bool> bypass{false};
     std::atomic<unsigned> dirty{0};
     PerformanceState() noexcept
@@ -40,6 +41,7 @@ struct PerformanceState
         {
             for(int i=0;i<4;++i) if(i!=target && routes[i].load()==key) routes[i].store(-1);
             routes[target].store(key);
+            learnSerial.fetch_add(1);
         }
         for(int i=0;i<4;++i)
             if(routes[i].load()==key) set(i,v,!(ch==outputChannel && cc==outputCC[i]));

@@ -40,3 +40,15 @@ inline bool motionCheckButtonText(const juce::Component& parent,juce::String& re
     }
     return true;
 }
+
+inline juce::Font motionComboFont(const juce::ComboBox& box)
+{
+    return juce::Font(juce::jlimit(10.0f,14.0f,box.getHeight()*.50f));
+}
+inline bool motionCheckComboText(const juce::ComboBox& box,juce::String& report)
+{
+    auto font=motionComboFont(box);font.setHeight(10.0f);
+    if(box.getText().containsChar(0xfffd)||font.getStringWidthFloat(box.getText())>box.getWidth()-22)
+    {report+="Combo text does not fit at 10 px: "+box.getText()+"\n";return false;}
+    return true;
+}

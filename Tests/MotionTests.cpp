@@ -34,5 +34,10 @@ int main()
     if(a.values!=PerformanceState::Values{0,127,64,100}||a.routes!=PerformanceState::Values{330,-1,-1,-1}||a.channel!=16) return 16;
     b=a;if(a!=b)return 17;
     b.bypass=true;if(a==b)return 18;
+    const auto serial=p.learnSerial.load();
+    p.learnTarget.store(0);p.observe(1,120,0,1);
+    if(p.learnSerial.load()!=serial||p.learnTarget.load()!=0)return 19;
+    p.observe(1,7,90,1);
+    if(p.learnSerial.load()!=serial+1||p.learnTarget.load()!=-1||p.routes[0].load()!=7)return 20;
     return 0;
 }

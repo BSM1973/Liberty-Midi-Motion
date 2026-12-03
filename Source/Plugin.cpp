@@ -131,6 +131,18 @@ public:
         g.setColour(juce::Colour(button.getToggleState()?0xffeffcfd:0xffaebdc9).withMultipliedAlpha(button.isEnabled()?1.0f:.45f));
         g.drawFittedText(button.getButtonText(),r,juce::Justification::centred,1,1.0f);
     }
+    juce::Font getComboBoxFont(juce::ComboBox& box) override
+    {
+        auto font=motionComboFont(box);
+        while(font.getHeight()>10.0f&&font.getStringWidthFloat(box.getText())>box.getWidth()-22)font.setHeight(font.getHeight()-.5f);
+        return font;
+    }
+    void positionComboBoxText(juce::ComboBox& box,juce::Label& label) override
+    {
+        label.setBounds(4,1,juce::jmax(1,box.getWidth()-22),juce::jmax(1,box.getHeight()-2));
+        label.setFont(getComboBoxFont(box));
+        label.setColour(juce::Label::textColourId,juce::Colour(0xffeffcfd));
+    }
     void drawComboBox(juce::Graphics& g,int width,int height,bool,int,int,int,int,juce::ComboBox& box) override
     {
         const auto r=juce::Rectangle<float>(0,0,(float)width,(float)height).reduced(.6f);
@@ -269,14 +281,14 @@ public:
             m.onDragStart=[this,i] {
                 macroDragging=true;
                 learningDrag=learn.getToggleState();
-                if(learningDrag) p.performance.learnTarget.store(i);
-                else remember();
+                remember();
+                if(learningDrag){seenLearn=p.performance.learnSerial.load();p.performance.learnTarget.store(i);}
             };
             m.onValueChange=[this,i] {
                 if(learningDrag||learn.getToggleState())
                 {
-                    if(learn.getToggleState() && p.performance.learnTarget.load()<0)
-                        p.performance.learnTarget.store(i);
+                    if(!learningDrag&&learn.getToggleState()&&p.performance.learnTarget.load()<0&&seenLearn==p.performance.learnSerial.load())
+                    {remember();p.performance.learnTarget.store(i);}
                     return;
                 }
                 if(!macroDragging) remember();
@@ -291,7 +303,7 @@ public:
             b.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff14545e));
             addAndMakeVisible(b);
         };
-        for(auto* b:{&prev,&next,&undo,&redo,&compareA,&compareB,&bypass,&learn,&clearLearn}) button(*b);
+        for(auto* b:{&prev,&next,&undo,&redo,&compareA,&compareB,&bypass,&learn,&clearLearn,&headerSave,&headerFavorite}) button(*b);
         prev.onClick=[this]{selectPreset(preset.getSelectedId()<=1?browser.count():preset.getSelectedId()-1);};
         next.onClick=[this]{selectPreset(preset.getSelectedId()>=browser.count()?1:preset.getSelectedId()+1);};
         preset.setTextWhenNothingSelected("Custom");
@@ -311,7 +323,7 @@ public:
         };
         learn.setClickingTogglesState(true);
         learn.onClick=[this]{
-            p.performance.learnTarget.store(-1);
+            seenLearn=p.performance.learnSerial.load();p.performance.learnTarget.store(-1);
             if(p.performance.bypass.load()) learn.setToggleState(false,juce::dontSendNotification);
         };
         clearLearn.onClick=[this] {
@@ -326,6 +338,14 @@ public:
         keyboard.setScrollButtonsVisible(false);
         addAndMakeVisible(browserButton);
         browserButton.onClick=[this]{browser.open();browser.setVisible(true);browser.toFront(false);};
+        headerSave.onClick=[this]{browserButton.onClick();browser.focusSaveName();};
+        headerFavorite.onClick=[this]{
+            const int i=preset.getSelectedId()-1;
+            if(i<0||i>=browser.count()||browser.presetState(i)!=snapshot())return;
+            favoriteError=!browser.toggleFavorite(i);
+            headerFavorite.setToggleState(browser.isFavorite(i),juce::dontSendNotification);
+            repaint();
+        };
         addChildComponent(browser);
         browser.capture=[this]{return snapshot();};
         browser.load=[this](int i){selectPreset(i+1);browser.setVisible(false);};
@@ -370,24 +390,37 @@ public:
         if(library)browser.toFront(false);
         resized();
         if(!motionCheckChildren(*this,report)||!motionCheckButtonText(*this,report))return false;
+        for(auto* box:{&language,&scale,&channelBox,&preset})if(!motionCheckComboText(*box,report))return false;
         if(library&&!browser.qualify(report))return false;
         return true;
     }
     void resized() override
     {
         auto r=getLocalBounds().reduced(12);
-        learn.setButtonText(getWidth()<1000?"LEARN":"MIDI LEARN");
+        learn.setButtonText("MIDI LEARN");
         r.removeFromTop(headerHeight()+5);
         auto h=headerBounds().reduced(6);
-        h.removeFromLeft(h.getWidth()/4); h.removeFromBottom(15);h.removeFromTop(headerHeight()>=70?14:0);
-        std::array<juce::Component*,13> controls{&prev,&preset,&next,&browserButton,&undo,&redo,&compareA,&compareB,&bypass,&learn,&clearLearn,&language,&scale};
-        constexpr int weights[]={2,8,2,3,2,2,2,2,5,6,3,6,4};
-        int total=47;
-        for(int i=0;i<13;++i)
+        h.removeFromLeft(h.getWidth()/4);h.removeFromBottom(15);
+        auto distribute=[](juce::Rectangle<int> r,auto controls,auto weights)
         {
-            const int w=i==12?h.getWidth():h.getWidth()*weights[i]/total;
-            controls[(size_t)i]->setBounds(h.removeFromLeft(w).reduced(1,2));
-            total-=weights[i];
+            int total=0;for(int n:weights)total+=n;
+            for(size_t i=0;i<controls.size();++i)
+            {
+                const int width=i+1==controls.size()?r.getWidth():r.getWidth()*weights[i]/total;
+                controls[i]->setBounds(r.removeFromLeft(width).reduced(1,1));
+                total-=weights[i];
+            }
+        };
+        if(compactHeader())
+        {
+            auto upper=h.removeFromTop(h.getHeight()/2);
+            distribute(upper,std::array<juce::Component*,8>{&prev,&preset,&next,&headerSave,&headerFavorite,&browserButton,&undo,&redo},std::array<int,8>{3,18,3,7,5,7,3,3});
+            distribute(h,std::array<juce::Component*,7>{&compareA,&compareB,&bypass,&learn,&clearLearn,&language,&scale},std::array<int,7>{4,4,10,14,7,16,11});
+        }
+        else
+        {
+            h.removeFromTop(14);
+            distribute(h,std::array<juce::Component*,15>{&prev,&preset,&next,&headerSave,&headerFavorite,&browserButton,&undo,&redo,&compareA,&compareB,&bypass,&learn,&clearLearn,&language,&scale},std::array<int,15>{3,18,3,7,5,7,3,3,3,3,10,13,6,12,8});
         }
         auto nav=r.removeFromTop(navHeight()); const int w=nav.getWidth()/7;
         for(auto& b:tabs) b.setBounds(nav.removeFromLeft(w).reduced(3));
@@ -438,7 +471,7 @@ public:
         g.setFont(10.0f);
         g.drawFittedText(tr(u8"MOTEUR MIDI CR\u00c9ATIF","CREATIVE MIDI PERFORMANCE ENGINE"),brand,juce::Justification::centredLeft,1);
         auto info=top.removeFromBottom(15);
-        if(headerHeight()>=70)
+        if(!compactHeader())
         {
             auto label=[&](juce::Component& first,juce::Component& last,const juce::String& text){
                 auto r=first.getBounds().getUnion(last.getBounds());
@@ -452,21 +485,21 @@ public:
             label(language,scale,tr("INTERFACE","INTERFACE"));
         }
         g.setFont(10.0f);
-        auto lamp=[&](juce::Rectangle<int> r,bool on,const juce::String& label) {
-            g.setColour(juce::Colour(on?0xff32c5d5:0xff34414d));
+        auto lamp=[&](juce::Rectangle<int> r,int level,const juce::String& label) {
             for(int i=0;i<4;++i)
             {
+                g.setColour(juce::Colour(i<level?0xff32c5d5:0xff34414d));
                 auto led=juce::Rectangle<float>(r.getX()+2.0f+i*5.0f,r.getCentreY()-4.0f,3.0f,8.0f);
                 g.fillRoundedRectangle(led,1);
             }
             g.setColour(juce::Colour(0xffeffcfd));
             g.drawFittedText(label,r.withTrimmedLeft(24),juce::Justification::centredLeft,1);
         };
-        lamp(info.removeFromLeft(info.getWidth()/4),inputHold>0,tr(u8"ENTR\u00c9E MIDI","MIDI IN"));
-        lamp(info.removeFromLeft(info.getWidth()/3),outputHold>0,tr("SORTIE MIDI","MIDI OUT"));
+        lamp(info.removeFromLeft(info.getWidth()/4),inputHold,tr(u8"ENTR\u00c9E MIDI","MIDI IN"));
+        lamp(info.removeFromLeft(info.getWidth()/3),outputHold,tr("SORTIE MIDI","MIDI OUT"));
         const int target=p.performance.learnTarget.load();
         g.setColour(juce::Colour(0xff69e4e8));
-        g.drawFittedText(learn.getToggleState()?(target>=0?tr(u8"ATTENTE CC MIDI","WAITING FOR MIDI CC"):tr("CHOISIR UNE MACRO","SELECT A MACRO")):
+        g.drawFittedText(favoriteError?tr("ERREUR FAVORI","FAVORITE ERROR"):learn.getToggleState()?(target>=0?tr(u8"ATTENTE CC MIDI","WAITING FOR MIDI CC"):tr("CHOISIR UNE MACRO","SELECT A MACRO")):
             (p.performance.bypass.load()?tr("MACROS BYPASS","MACROS BYPASSED"):tr("MACROS CC 20-23","MACROS CC 20-23")),info,juce::Justification::centredRight,1);
         r.removeFromTop(navHeight()+13);
         auto footer=r.removeFromBottom(footerHeight()); panel(g,footer);
@@ -476,7 +509,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.7",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.8",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -495,6 +528,8 @@ public:
             cell=cell.reduced(3,1);
             g.setColour(juce::Colour(0xff080e14));g.fillRoundedRectangle(cell.toFloat(),2);
             g.setColour(juce::Colour(0xff69e4e8));g.setFont(12.0f);
+            const int route=p.performance.routes[i].load();
+            if(route>=0)g.setColour(juce::Colour(0xff48d2a4));
             g.drawFittedText(juce::String((v*100+63)/127)+"%",cell,juce::Justification::centred,1);
         }
         auto wheels=foot.removeFromLeft(wheelAreaWidth()).removeFromBottom(17);
@@ -530,9 +565,13 @@ private:
     {
         displayedFrench = p.french.load();
         browser.setLanguage(displayedFrench);
+        headerSave.setButtonText(tr("SAUV.","SAVE"));
+        headerSave.setTooltip(tr(u8"Enregistrer un pr\u00e9r\u00e9glage utilisateur","Save a user preset"));
+        headerFavorite.setButtonText(juce::String::fromUTF8(u8"\u2605"));
+        headerFavorite.setTooltip(tr("Ajouter / retirer le favori","Toggle favorite"));
         browserButton.setButtonText("LIB");browserButton.setTooltip(tr(u8"Biblioth\u00e8que de presets","Preset library"));
         panic.setButtonText(tr("PANIQUE","PANIC"));
-        learn.setButtonText(getWidth()<1000?"LEARN":"MIDI LEARN");
+        learn.setButtonText("MIDI LEARN");
         clearLearn.setButtonText(tr("EFF.","CLR"));
         clearLearn.setTooltip(tr("Effacer les assignations MIDI","Clear MIDI assignments"));
         bypass.setButtonText("BYPASS");
@@ -559,7 +598,7 @@ private:
         for(int i=0;i<4;++i)if(e.originalComponent==&macros[(size_t)i]){
             juce::PopupMenu menu;menu.addItem(1,tr(u8"Apprendre / r\u00e9assigner CC","Learn / reassign CC"),!p.performance.bypass.load());menu.addItem(2,tr("Effacer cette assignation","Clear this assignment"),p.performance.routes[i].load()>=0);
             juce::Component::SafePointer<MotionEditor> safe(this);
-            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&macros[(size_t)i]),[safe,i](int result){if(safe==nullptr)return;if(result==1&&!safe->p.performance.bypass.load()){safe->remember();safe->learn.setToggleState(true,juce::dontSendNotification);safe->p.performance.learnTarget.store(i);}else if(result==2){safe->remember();safe->p.performance.routes[i].store(-1);safe->p.performance.learnTarget.store(-1);safe->learn.setToggleState(false,juce::dontSendNotification);}});break;
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&macros[(size_t)i]),[safe,i](int result){if(safe==nullptr)return;if(result==1&&!safe->p.performance.bypass.load()){safe->remember();safe->learn.setToggleState(true,juce::dontSendNotification);safe->seenLearn=safe->p.performance.learnSerial.load();safe->p.performance.learnTarget.store(i);}else if(result==2){safe->remember();safe->p.performance.routes[i].store(-1);safe->p.performance.learnTarget.store(-1);safe->learn.setToggleState(false,juce::dontSendNotification);}});break;
         }
     }
     void remember()
@@ -592,7 +631,7 @@ private:
     {
         if(id<1||id>browser.count())return;
         remember();apply(browser.presetState(id-1));
-        selectedPresetId=browser.presetId(id-1);
+        selectedPresetId=browser.presetId(id-1);favoriteError=false;
         preset.setSelectedId(id,juce::dontSendNotification);
     }
     void switchBank(bool useB)
@@ -618,7 +657,8 @@ private:
         setSize(w,h);
     }
     int wheelAreaWidth() const {return juce::jlimit(66,104,getWidth()*7/100);}
-    int headerHeight() const {return juce::jlimit(60,90,getHeight()*60/750);}
+    bool compactHeader() const {return getWidth()<1400;}
+    int headerHeight() const {return compactHeader()?juce::jlimit(80,90,getHeight()*80/750):juce::jlimit(70,90,getHeight()*60/750);}
     int navHeight() const {return juce::jlimit(42,63,getHeight()*42/750);}
     int footerHeight() const {return juce::jlimit(128,192,getHeight()*128/750);}
     juce::Rectangle<int> headerBounds() const { return getLocalBounds().reduced(12).removeFromTop(headerHeight()); }
@@ -630,16 +670,19 @@ private:
         {scale.setSelectedId(p.uiScale.load(),juce::dontSendNotification);applyScale();}
         bypass.setToggleState(p.performance.bypass.load(),juce::dontSendNotification);
         if(p.performance.bypass.load()) learn.setToggleState(false,juce::dontSendNotification);
-        if(learn.getToggleState() && armedLast && p.performance.learnTarget.load()<0)
-            learn.setToggleState(false,juce::dontSendNotification);
-        armedLast=p.performance.learnTarget.load()>=0;
+        const unsigned serial=p.performance.learnSerial.load();
+        if(learn.getToggleState()&&serial!=seenLearn)learn.setToggleState(false,juce::dontSendNotification);
+        seenLearn=serial;
         const auto in=p.monitor.inputEvents.load(),out=p.monitor.outputEvents.load();
-        inputHold=in!=lastIn?4:juce::jmax(0,inputHold-1);
-        outputHold=out!=lastOut?4:juce::jmax(0,outputHold-1);
+        inputHold=in!=lastIn?juce::jlimit(1,4,(int)juce::jmin<std::uint64_t>(4,in-lastIn)):juce::jmax(0,inputHold-1);
+        outputHold=out!=lastOut?juce::jlimit(1,4,(int)juce::jmin<std::uint64_t>(4,out-lastOut)):juce::jmax(0,outputHold-1);
         lastIn=in;lastOut=out;
         undo.setEnabled(!undoHistory.empty());redo.setEnabled(!redoHistory.empty());
         const int chosen=preset.getSelectedId();
         if(chosen>0&&browser.presetState(chosen-1)!=snapshot())preset.setSelectedId(0,juce::dontSendNotification);
+        const int index=preset.getSelectedId()-1;
+        headerFavorite.setEnabled(index>=0&&index<browser.count());
+        headerFavorite.setToggleState(browser.isFavorite(index),juce::dontSendNotification);
         for(int i=0;i<4;++i)
         {
             auto& m=macros[(size_t)i];
@@ -670,7 +713,9 @@ private:
     Snapshot bankA{},bankB{};
     std::vector<Snapshot> undoHistory,redoHistory;
     MotionPresetBrowser browser;
-    juce::TextButton browserButton;
+    juce::TextButton browserButton,headerSave,headerFavorite;
+    bool favoriteError=false;
+    unsigned seenLearn=0;
     juce::String selectedPresetId;
     bool bankBActive=false,macroDragging=false,learningDrag=false,armedLast=false;
     std::uint32_t lastIn=0,lastOut=0;
