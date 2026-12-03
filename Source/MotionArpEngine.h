@@ -27,7 +27,25 @@ class MotionArpEngine
     double previousBpm=0;
     double previousEndQ=std::numeric_limits<double>::quiet_NaN(),previousLastQ=0;
     int previousRate=-1,previousSwing=-1,previousRepeat=-1;
-    juce::MidiBuffer scratch;
+    juce::MidiBuffer scratch,singleEvent;
+    bool useFastAppend=true;
+    int appendLast=std::numeric_limits<int>::min();
+    void append(const juce::MidiMessage& msg,int pos)
+    {
+#if JUCE_MAJOR_VERSION == 8 && JUCE_MINOR_VERSION == 0 && JUCE_BUILDNUMBER == 6
+        if(useFastAppend&&pos>=appendLast&&msg.getRawDataSize()<=3)
+        {
+            // JUCE serializes the complete record in a one-event buffer. The pinned
+            // implementation stores a contiguous concatenation of such records.
+            // No hard-coded header layout; equivalence is verified by A/B qualification.
+            singleEvent.clear();singleEvent.addEvent(msg,pos);
+            scratch.data.addArray(singleEvent.data.begin(),singleEvent.data.size());
+        }
+        else
+#endif
+            scratch.addEvent(msg,pos);
+        appendLast=std::max(appendLast,pos);
+    }
     void select(Key& k,bool value)
     {if(k.selected!=value){heldCount+=value?1:-1;k.selected=value;dirty=true;}}
     void release(int pos,int channel=0)
@@ -36,7 +54,7 @@ class MotionArpEngine
         for(int i=0;i<soundingCount;++i)
         {
             const auto c=sounding[i];
-            if(channel==0||c.ch==channel)scratch.addEvent(juce::MidiMessage::noteOff(c.ch,c.note),pos);
+            if(channel==0||c.ch==channel)append(juce::MidiMessage::noteOff(c.ch,c.note),pos);
             else sounding[keep++]=c;
         }
         soundingCount=keep;
@@ -74,7 +92,7 @@ class MotionArpEngine
     void emit(const Candidate& c,int pos)
     {
         if(soundingCount>=512)return;
-        scratch.addEvent(juce::MidiMessage::noteOn(c.ch,c.note,(juce::uint8)c.velocity),pos);
+        append(juce::MidiMessage::noteOn(c.ch,c.note,(juce::uint8)c.velocity),pos);
         sounding[soundingCount++]=c;
     }
     void step(int pos,std::int64_t t,double stepSamples,const MotionArpSettings& a,std::int64_t grid,int pulse,const MotionArpPattern& pattern)
@@ -150,22 +168,30 @@ public:
     std::atomic<int> playedNote{-1},playedStep{-1},heldKeys{0},playingPattern{-1};
     std::array<std::atomic<unsigned>,32> visualSteps{};
     std::atomic<int> visualLength{16};
-    MotionArpEngine()noexcept{clearVisual();}
-    void prepare(){scratch.ensureSize(65536);resetPending=prepared&&wasEnabled;prepared=true;previousBpm=0;previousEndQ=std::numeric_limits<double>::quiet_NaN();}
+    explicit MotionArpEngine(bool fast=true)noexcept:useFastAppend(fast){clearVisual();}
+    static constexpr bool fastAppendAvailable()noexcept
+    {
+#if JUCE_MAJOR_VERSION == 8 && JUCE_MINOR_VERSION == 0 && JUCE_BUILDNUMBER == 6
+        return true;
+#else
+        return false;
+#endif
+    }
+    void prepare(){scratch.ensureSize(65536);singleEvent.ensureSize(256);resetPending=prepared&&wasEnabled;prepared=true;previousBpm=0;previousEndQ=std::numeric_limits<double>::quiet_NaN();}
     void process(juce::MidiBuffer& midi,int samples,double sampleRate,double bpm,double quarter,MotionArpSettings a,bool bypass,bool discontinuity,MotionArpPattern pattern={},double barQuarter=0,double barOrigin=0,unsigned inputPedalMask=0)
     {
         if(samples<=0)return;
         a.sanitize();pattern.sanitize();const bool enabled=a.enabled&&!bypass,transition=enabled!=wasEnabled;
         if(!enabled&&!wasEnabled&&!resetPending){cursor+=samples;return;}
-        scratch.clear();
+        scratch.clear();appendLast=std::numeric_limits<int>::min();
         if(transition||discontinuity||resetPending)
         {
             release(0);clear();clearVisual();playedNote.store(-1);playedStep.store(-1);previousPattern=-1;lastBar=std::numeric_limits<double>::quiet_NaN();previousEndQ=std::numeric_limits<double>::quiet_NaN();playingPattern.store(-1);
             if(enabled)for(int ch=1;ch<=16;++ch)sustain[ch-1]=(inputPedalMask&(1u<<(ch-1)))!=0;
-            for(int ch=1;ch<=16;++ch){scratch.addEvent(juce::MidiMessage::allNotesOff(ch),0);scratch.addEvent(juce::MidiMessage::allSoundOff(ch),0);}
+            for(int ch=1;ch<=16;++ch){append(juce::MidiMessage::allNotesOff(ch),0);append(juce::MidiMessage::allSoundOff(ch),0);}
         }
         resetPending=false;wasEnabled=enabled;
-        if(!enabled){for(auto e:midi)scratch.addEvent(e.getMessage(),e.samplePosition);midi.swapWith(scratch);heldKeys.store(0);cursor+=samples;return;}
+        if(!enabled){for(auto e:midi)append(e.getMessage(),e.samplePosition);midi.swapWith(scratch);heldKeys.store(0);cursor+=samples;return;}
         if(previousPattern<0||barQuarter<=0||a.pattern==previousPattern){if(a.pattern!=previousPattern||pattern!=previousPatternData){repeatCount=0;if(previousPattern!=a.pattern)clearVisual();previousPattern=a.pattern;previousPatternData=pattern;}playingPattern.store(previousPattern);}
         if(a.mode!=previousMode||a.octaves!=previousOctaves){index=0;repeatCount=0;previousMode=a.mode;previousOctaves=a.octaves;dirty=true;}
         if(a.hold!=previousHold||a.latch!=previousLatch){prune(a);previousHold=a.hold;previousLatch=a.latch;}
@@ -179,6 +205,13 @@ public:
         if(!std::isfinite(quarter))quarter=cursor*perSample;
         auto barStart=[&](double q){return barOrigin+std::floor((q-barOrigin)/barQuarter+1e-9)*barQuarter;};
         if(barQuarter>0&&!std::isfinite(lastBar))lastBar=barStart(quarter);
+        // Preserve the clock bookkeeping while avoiding scheduler work when idle.
+        if(!heldCount&&!soundingCount&&!repeatCount&&midi.isEmpty()&&scratch.isEmpty())
+        {
+            previousEndQ=quarter+samples*perSample;previousLastQ=quarter+(samples-1)*perSample;
+            previousRate=a.rate;previousSwing=a.swing;previousRepeat=a.repeat;
+            heldKeys.store(0,std::memory_order_relaxed);cursor+=samples;return;
+        }
         // Grid positions are recomputed from musical phase, including odd-step swing.
         auto gridQ=[&](std::int64_t g){return (g+(g%2!=0?a.swing/100.0:0.0))*qStep;};
         auto intervalQ=[&](std::int64_t g){return (gridQ(g+1)-gridQ(g))/a.repeat;};
@@ -203,7 +236,7 @@ public:
             {
                 const auto m=(*it).getMessage();++it;
                 const int ch=m.getChannel();
-                if(m.isAllNotesOff()||m.isAllSoundOff()){release(pos,ch);clear(ch);scratch.addEvent(m,pos);}
+                if(m.isAllNotesOff()||m.isAllSoundOff()){release(pos,ch);clear(ch);append(m,pos);}
                 else if(m.isNoteOn())
                 {
                     if(!physicalCount){if(a.latch)prune(a,true);if(a.retrigger||!heldCount)index=0;}
@@ -223,7 +256,7 @@ public:
                 else
                 {
                     if(m.isController()&&m.getControllerNumber()==121&&ch>=1&&ch<=16){sustain[ch-1]=false;prune(a);}
-                    scratch.addEvent(m,pos);
+                    append(m,pos);
                 }
             }
             if(!heldCount){release(pos);repeatCount=0;index=0;playedNote.store(-1);playedStep.store(-1);}
