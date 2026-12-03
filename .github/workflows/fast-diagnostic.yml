@@ -67,7 +67,10 @@ jobs:
             /usr/bin/codesign --verify --deep --strict "$bundle"
           done
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
+        shell: bash
+        run: |
+          mkdir -p build/motion-ui-qa
+          ctest --test-dir build -C Release --output-on-failure
       - name: Validate native Audio Unit
         if: runner.os == 'macOS'
         shell: bash

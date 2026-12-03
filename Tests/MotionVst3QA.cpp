@@ -27,6 +27,36 @@ int main(int argc,char** argv)
     bool off=false;for(auto event:midi)off|=event.getMessage().isNoteOff()&&event.getMessage().getNoteNumber()==60&&event.samplePosition==37;
     if(!off){std::cerr<<"VST3 missing note-off\n";return 8;}
     plugin->releaseResources();
+    juce::MemoryBlock initial;plugin->getStateInformation(initial);
+    int scenarios=0,events=0;
+    for(double rate:{44100.0,48000.0,96000.0})for(int buffer:{32,64,127,128,256,512,1024})
+    {
+        plugin->setStateInformation(initial.getData(),(int)initial.getSize());
+        plugin->prepareToPlay(rate,buffer);
+        juce::AudioBuffer<float> block(2,buffer);
+        for(int channel=1;channel<=16;++channel)
+        {
+            const int note=40+channel;
+            for(int phase=0;phase<2;++phase)
+            {
+                block.clear();for(int c=0;c<2;++c)block.setSample(c,0,.5f);
+                midi.clear();const int pos=phase?buffer-1:buffer/2;
+                midi.addEvent(phase?juce::MidiMessage::noteOff(channel,note):juce::MidiMessage::noteOn(channel,note,(juce::uint8)100),pos);
+                plugin->processBlock(block,midi);
+                int matched=0,notes=0;
+                for(auto event:midi)
+                {
+                    const auto m=event.getMessage();if(!m.isNoteOnOrOff())continue;++notes;
+                    if(m.getChannel()==channel&&m.getNoteNumber()==note&&event.samplePosition==pos&&(phase?m.isNoteOff():m.isNoteOn()))++matched;
+                }
+                if(matched!=1||notes!=1||block.getMagnitude(0,buffer)!=0.0f)
+                {std::cerr<<"VST3 matrix rate "<<rate<<" buffer "<<buffer<<" channel "<<channel<<" phase "<<phase<<" matches "<<matched<<" notes "<<notes<<std::endl;return 9;}
+                ++events;
+            }
+        }
+        ++scenarios;plugin->releaseResources();
+    }
+    std::cout<<"VST3 matrix scenarios "<<scenarios<<", MIDI events "<<events<<", silence and state reload passed\n";
     std::cout<<"Native VST3 scan, instantiate, instrument category, stereo silence, MIDI on/off passed\n";
     return 0;
 }
