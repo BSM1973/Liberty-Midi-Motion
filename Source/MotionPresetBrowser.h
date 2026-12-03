@@ -1,5 +1,6 @@
 #pragma once
 #include "MotionSnapshot.h"
+#include "MotionGeometry.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <functional>
 #include <vector>
@@ -9,17 +10,22 @@ class MotionPresetBrowser final : public juce::Component, private juce::ListBoxM
     struct Entry { juce::String id,name,category; MotionSnapshot state; bool user=false; };
 public:
     std::function<MotionSnapshot()> capture;
-    std::function<void(const MotionSnapshot&)> load;
+    std::function<void(int)> load;
+    std::function<void()> catalogChanged;
+    int count() const {return (int)entries.size();}
+    juce::String presetName(int i) const {return i>=0&&i<count()?entries[(size_t)i].name:juce::String();}
+    juce::String presetId(int i) const {return i>=0&&i<count()?entries[(size_t)i].id:juce::String();}
+    MotionSnapshot presetState(int i) const {return i>=0&&i<count()?entries[(size_t)i].state:MotionSnapshot{};}
+    bool qualify(juce::String& report) const {return motionCheckChildren(*this,report);}
     std::function<void()> close;
     MotionPresetBrowser()
     {
         entries={{"factory1","Init","Init",{}},{"factory2","Neon Cascade","Arpeggios",{{90,40,75,24}}},
-                 {"factory3","Glass Steps","Sequences",{{72,86,42,55}}},
+                 {"factory3","Glass Steps","Bass Sequences",{{72,86,42,55}}},
                  {"factory4","Wide Motion","Performance",{{100,56,112,80}}}};
-        category.addItem("All",1); category.addItem("Init",2);category.addItem("Arpeggios",3);
-        category.addItem("Sequences",4);category.addItem("Performance",5);category.addItem("User",6);
-        category.setSelectedId(1,juce::dontSendNotification);
-        category.onChange=[this]{refresh();};
+        categories.setModel(&categoryModel);
+        categories.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff080e14));
+        categories.selectRow(0);
         filter.addItem("All",1);filter.addItem("Favorites",2);filter.addItem("User",3);
         filter.setSelectedId(1,juce::dontSendNotification);
         filter.onChange=[this]{refresh();};
@@ -38,11 +44,11 @@ public:
         };
         save.onClick=[this]{saveUser();};
         closeButton.onClick=[this]{if(close) close();};
-        for(auto* c:std::array<juce::Component*,11>{&category,&filter,&search,&list,&detail,&loadButton,&favorite,&name,&save,&closeButton,&status})
+        for(auto* c:std::array<juce::Component*,11>{&categories,&filter,&search,&list,&detail,&loadButton,&favorite,&name,&save,&closeButton,&status})
             addAndMakeVisible(*c);
         setLanguage(true);
     }
-    ~MotionPresetBrowser() override {list.setModel(nullptr);}
+    ~MotionPresetBrowser() override {list.setModel(nullptr);categories.setModel(nullptr);}
     void open()
     {
         list.deselectAllRows();
@@ -66,15 +72,12 @@ public:
         }
         favorites.clear();
         favorites.addLines(dir.getChildFile("favorites.txt").loadFileAsString());
-        status.setText({},juce::dontSendNotification);refresh();
+        status.setText({},juce::dontSendNotification);refresh();if(catalogChanged)catalogChanged();
     }
     void setLanguage(bool fr)
     {
         french=fr;
-        category.changeItemText(1,tr(u8"Toutes les cat\u00e9gories","All categories"));
-        category.changeItemText(3,tr(u8"Arp\u00e8ges","Arpeggios"));
-        category.changeItemText(4,tr(u8"S\u00e9quences","Sequences"));
-        category.changeItemText(6,tr("Utilisateur","User"));
+        categories.repaint();
         filter.changeItemText(1,tr("Tous","All"));filter.changeItemText(2,tr("Favoris","Favorites"));
         filter.changeItemText(3,tr("Utilisateur","User"));
         search.setTextToShowWhenEmpty(tr("Rechercher un preset","Search presets"),juce::Colours::grey);
@@ -92,12 +95,13 @@ public:
         auto bottom=r.removeFromBottom(34);save.setBounds(bottom.removeFromRight(110).reduced(2));
         name.setBounds(bottom.removeFromRight(bottom.getWidth()/2).reduced(2)); status.setBounds(bottom.reduced(2));
         auto left=r.removeFromLeft(r.getWidth()*20/100).reduced(3);
-        category.setBounds(left.removeFromTop(30));
+        left.removeFromTop(20);categories.setBounds(left);
+        categories.setRowHeight(juce::jlimit(15,26,left.getHeight()/15));
         auto right=r.removeFromRight(r.getWidth()*33/100).reduced(3);
         auto buttons=right.removeFromBottom(32);
         favorite.setBounds(buttons.removeFromRight(75).reduced(2));loadButton.setBounds(buttons.reduced(2));
         detail.setBounds(right.reduced(5));
-        list.setBounds(r.reduced(3));
+        r=r.reduced(3);r.removeFromTop(20);list.setBounds(r);
     }
     void paint(juce::Graphics& g) override
     {
@@ -105,6 +109,12 @@ public:
         g.setColour(juce::Colour(0xff34414d));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),6,1);
         g.setColour(juce::Colour(0xffb7a16e));g.setFont(13.0f);
         g.drawFittedText(tr("PRESETS","PRESET BROWSER"),getLocalBounds().reduced(12).removeFromTop(30).removeFromLeft(getWidth()/5),juce::Justification::centredLeft,1);
+        auto labelArea=categories.getBounds().translated(0,-20).withHeight(20);
+        g.drawFittedText(tr(u8"CAT\u00c9GORIES","CATEGORIES"),labelArea,juce::Justification::centredLeft,1);
+        auto heading=list.getBounds().translated(0,-20).withHeight(20);
+        auto n=heading.removeFromLeft(heading.getWidth()*65/100);
+        g.drawFittedText(tr("NOM","NAME"),n.reduced(6,0),juce::Justification::centredLeft,1);
+        g.drawFittedText(tr(u8"CAT\u00c9GORIE","CATEGORY"),heading,juce::Justification::centredLeft,1);
     }
 private:
     juce::String tr(const char* fr,const char* en) const {return juce::String::fromUTF8(french?fr:en);}
@@ -128,7 +138,7 @@ private:
         for(int i=0;i<4;++i){x.setAttribute("v"+juce::String(i),state.values[i]);x.setAttribute("r"+juce::String(i),state.routes[i]);}
         if(!dir.createDirectory().wasOk()||!dir.getChildFile(id+".motionpreset").replaceWithText(x.toString()))
         {status.setText(tr("Erreur de sauvegarde","Save failed"),juce::dontSendNotification);return;}
-        name.clear();open();category.setSelectedId(6,juce::dontSendNotification);filter.setSelectedId(1,juce::dontSendNotification);search.clear();refresh();
+        name.clear();open();categories.selectRow(14);filter.setSelectedId(1,juce::dontSendNotification);search.clear();refresh();
         status.setText(tr(u8"Enregistr\u00e9","Saved"),juce::dontSendNotification);
     }
     Entry* selected(){const auto row=list.getSelectedRow();if(row<0||row>=(int)visible.size())return nullptr;const auto i=visible[(size_t)row];return i>=0&&i<(int)entries.size()?&entries[(size_t)i]:nullptr;}
@@ -136,22 +146,21 @@ private:
     {
         auto* before=selected();auto id=before?before->id:juce::String();
         visible.clear();int row=-1;
-        const char* cats[]={"","Init","Arpeggios","Sequences","Performance","User"};
-        auto c=category.getSelectedId();auto f=filter.getSelectedId();
+        const auto c=categories.getSelectedRow();auto f=filter.getSelectedId();
         auto q=search.getText().trim();
         for(int i=0;i<(int)entries.size();++i)
         {
             const auto& e=entries[(size_t)i];
-            if(c>1&&c<=6&&e.category!=cats[c-1])continue;
+            if(c>0&&c<15&&e.category!=categoryKey(c))continue;
             if(f==2&&!favorites.contains(e.id))continue;
             if(f==3&&!e.user)continue;
-            if(q.isNotEmpty()&&!e.name.containsIgnoreCase(q)&&!e.category.containsIgnoreCase(q))continue;
+            if(q.isNotEmpty()&&!e.name.containsIgnoreCase(q)&&!e.category.containsIgnoreCase(q)&&!categoryLabel(e.category).containsIgnoreCase(q))continue;
             if(e.id==id) row=(int)visible.size();
             visible.push_back(i);
         }
         list.updateContent();list.deselectAllRows();
         if(!visible.empty()) list.selectRow(row<0?0:row);
-        updateDetails();list.repaint();
+        updateDetails();list.repaint();categories.repaint();
     }
     int getNumRows() override {return (int)visible.size();}
     void paintListBoxItem(int row,juce::Graphics& g,int w,int h,bool selectedRow) override
@@ -162,7 +171,7 @@ private:
         g.setColour(juce::Colour(0xffeffcfd));g.setFont(13.0f);
         g.drawFittedText((favorites.contains(e.id)?juce::String::fromUTF8(u8"\u2605 "):"  ")+e.name,8,0,w*65/100-8,h,juce::Justification::centredLeft,1);
         g.setColour(juce::Colour(0xff81919f));
-        g.drawFittedText(e.category,w*65/100,0,w*35/100-5,h,juce::Justification::centredLeft,1);
+        g.drawFittedText(categoryLabel(e.category),w*65/100,0,w*35/100-5,h,juce::Justification::centredLeft,1);
     }
     void selectedRowsChanged(int) override {updateDetails();}
     void listBoxItemDoubleClicked(int,const juce::MouseEvent&) override {loadSelection();}
@@ -171,17 +180,49 @@ private:
         auto* e=selected();loadButton.setEnabled(e!=nullptr);favorite.setEnabled(e!=nullptr);
         favorite.setButtonText(e&&favorites.contains(e->id)?tr("Retirer","Remove"):tr("Favori","Favorite"));
         juce::String v;
-        if(e){v=e->name+"\n"+e->category+"\n\n"+tr("Macros MIDI","MIDI macros")+"\n";
+        if(e){v=e->name+"\n"+categoryLabel(e->category)+"\n\n"+tr("Macros MIDI","MIDI macros")+"\n";
             for(int i=0;i<4;++i)v+="CC "+juce::String(20+i)+" : "+juce::String(e->state.values[i])+"\n";
             v+="\nCH "+juce::String(e->state.channel);}
         detail.setText(v,juce::dontSendNotification);
     }
-    void loadSelection(){if(auto* e=selected())if(load)load(e->state);}
+    void loadSelection(){if(auto* e=selected())if(load)load((int)(e-entries.data()));}
+    static const char* categoryKey(int i)
+    {
+        static constexpr const char* keys[]={"","Init","Arpeggios","Bass Sequences","Chord Progressions","Cinematic","Electronic","Ambient","Techno","House","Hip-Hop","Experimental","Generative","Performance","User"};
+        return keys[juce::jlimit(0,14,i)];
+    }
+    juce::String categoryLabel(const juce::String& key) const
+    {
+        static constexpr const char* fr[]={"Toutes","Init",u8"Arp\u00e8ges",u8"S\u00e9quences de basse","Progressions d'accords",u8"Cin\u00e9matique",u8"\u00c9lectronique","Ambient","Techno","House","Hip-Hop",u8"Exp\u00e9rimental",u8"G\u00e9n\u00e9ratif","Performance","Utilisateur"};
+        for(int i=0;i<15;++i)if(key==categoryKey(i))return tr(fr[i],i==0?"All":categoryKey(i));
+        return key;
+    }
+    struct Categories : juce::ListBoxModel
+    {
+        MotionPresetBrowser& owner;
+        explicit Categories(MotionPresetBrowser& o):owner(o){}
+        int getNumRows() override {return 15;}
+        void paintListBoxItem(int row,juce::Graphics& g,int w,int h,bool selectedRow) override
+        {
+            if(row<0||row>=15)return;
+            const auto key=juce::String(categoryKey(row));
+            int n=0;for(const auto& e:owner.entries)if(row==0||e.category==key)++n;
+            g.fillAll(juce::Colour(selectedRow?0xff14545e:0xff080e14));
+            if(selectedRow){g.setColour(juce::Colour(0xff32c5d5));g.fillRect(0,0,2,h);}
+            g.setFont(12.0f);g.setColour(juce::Colour(0xffeffcfd));
+            g.drawFittedText(owner.categoryLabel(key),5,0,w-32,h,juce::Justification::centredLeft,1);
+            g.setColour(juce::Colour(0xff81919f));
+            g.drawFittedText(juce::String(n),w-27,0,22,h,juce::Justification::centredRight,1);
+        }
+        void selectedRowsChanged(int) override {owner.refresh();}
+    };
     bool french=true;
     std::vector<Entry> entries;
     std::vector<int> visible;
     juce::StringArray favorites;
-    juce::ComboBox category,filter;
+    juce::ComboBox filter;
+    Categories categoryModel{*this};
+    juce::ListBox categories;
     juce::TextEditor search,name;
     juce::ListBox list;
     juce::Label detail,status;

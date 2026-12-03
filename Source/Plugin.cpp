@@ -156,6 +156,9 @@ public:
         keyboard.setMidiChannel(p.channel.load());
         keyboard.setColour(juce::MidiKeyboardComponent::keyDownOverlayColourId, juce::Colour(0xff32c5d5));
         keyboard.setWantsKeyboardFocus(false);
+        keyboard.setColour(juce::MidiKeyboardComponent::whiteNoteColourId,juce::Colour(0xffe6ebef));
+        keyboard.setColour(juce::MidiKeyboardComponent::blackNoteColourId,juce::Colour(0xff101821));
+        keyboard.setColour(juce::MidiKeyboardComponent::keySeparatorLineColourId,juce::Colour(0xff64717d));
         addAndMakeVisible(keyboard);
         auto wheel = [this](juce::Slider& slider, double max, double initial)
         {
@@ -213,10 +216,8 @@ public:
             addAndMakeVisible(b);
         };
         for(auto* b:{&prev,&next,&undo,&redo,&compareA,&compareB,&bypass,&learn,&clearLearn}) button(*b);
-        prev.onClick=[this]{selectPreset(preset.getSelectedId()<=1?4:preset.getSelectedId()-1);};
-        next.onClick=[this]{selectPreset(preset.getSelectedId()>=4?1:preset.getSelectedId()+1);};
-        preset.addItem("Init",1); preset.addItem("Neon Cascade",2);
-        preset.addItem("Glass Steps",3); preset.addItem("Wide Motion",4);
+        prev.onClick=[this]{selectPreset(preset.getSelectedId()<=1?browser.count():preset.getSelectedId()-1);};
+        next.onClick=[this]{selectPreset(preset.getSelectedId()>=browser.count()?1:preset.getSelectedId()+1);};
         preset.setTextWhenNothingSelected("Custom");
         preset.onChange=[this]{if(preset.getSelectedId()>0) selectPreset(preset.getSelectedId());};
         addAndMakeVisible(preset);
@@ -251,7 +252,9 @@ public:
         browserButton.onClick=[this]{browser.open();browser.setVisible(true);browser.toFront(false);};
         addChildComponent(browser);
         browser.capture=[this]{return snapshot();};
-        browser.load=[this](const MotionSnapshot& v){remember();apply(v);preset.setSelectedId(0,juce::dontSendNotification);browser.setVisible(false);};
+        browser.load=[this](int i){selectPreset(i+1);browser.setVisible(false);};
+        browser.catalogChanged=[this]{rebuildPresetMenu();};
+        browser.open();
         browser.close=[this]{browser.setVisible(false);};
         for(auto& m:macros) m.addMouseListener(this,false);
         modWheel.setColour(juce::Slider::trackColourId,juce::Colour(0xffb7a16e));
@@ -261,6 +264,16 @@ public:
         applyScale(); startTimerHz(20);
     }
     ~MotionEditor() override {stopTimer();for(auto& m:macros)m.removeMouseListener(this);setLookAndFeel(nullptr);}
+    bool qualifyUI(int w,int h,bool fr,bool library,juce::String& report)
+    {
+        p.french.store(fr);refreshLanguage();setSize(w,h);
+        browser.setVisible(library);
+        if(library)browser.toFront(false);
+        resized();
+        if(!motionCheckChildren(*this,report))return false;
+        if(library&&!browser.qualify(report))return false;
+        return true;
+    }
     void resized() override
     {
         auto r=getLocalBounds().reduced(12);
@@ -311,9 +324,13 @@ public:
         auto info=top.removeFromBottom(15);
         auto lamp=[&](juce::Rectangle<int> r,bool on,const juce::String& label) {
             g.setColour(juce::Colour(on?0xff32c5d5:0xff34414d));
-            g.fillEllipse(r.getX()+2.0f,r.getCentreY()-3.0f,6.0f,6.0f);
+            for(int i=0;i<4;++i)
+            {
+                auto led=juce::Rectangle<float>(r.getX()+2.0f+i*5.0f,r.getCentreY()-4.0f,3.0f,8.0f);
+                g.fillRoundedRectangle(led,1);
+            }
             g.setColour(juce::Colour(0xffeffcfd));
-            g.drawFittedText(label,r.withTrimmedLeft(11),juce::Justification::centredLeft,1);
+            g.drawFittedText(label,r.withTrimmedLeft(24),juce::Justification::centredLeft,1);
         };
         lamp(info.removeFromLeft(info.getWidth()/4),inputHold>0,tr(u8"ENTR\u00c9E MIDI","MIDI IN"));
         lamp(info.removeFromLeft(info.getWidth()/3),outputHold>0,tr("SORTIE MIDI","MIDI OUT"));
@@ -329,7 +346,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.3",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.4",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -424,11 +441,22 @@ private:
         apply(from.back());from.pop_back();
         preset.setSelectedId(0,juce::dontSendNotification);
     }
+    void rebuildPresetMenu()
+    {
+        preset.clear(juce::dontSendNotification);
+        int selected=0;
+        for(int i=0;i<browser.count();++i)
+        {
+            preset.addItem(browser.presetName(i),i+1);
+            if(browser.presetId(i)==selectedPresetId&&browser.presetState(i)==snapshot())selected=i+1;
+        }
+        preset.setSelectedId(selected,juce::dontSendNotification);
+    }
     void selectPreset(int id)
     {
-        static constexpr std::array<Values,4> presets{{PerformanceState::defaults,{90,40,75,24},{72,86,42,55},{100,56,112,80}}};
-        if(id<1||id>4) return;
-        remember();p.performance.apply(presets[(size_t)id-1]);
+        if(id<1||id>browser.count())return;
+        remember();apply(browser.presetState(id-1));
+        selectedPresetId=browser.presetId(id-1);
         preset.setSelectedId(id,juce::dontSendNotification);
     }
     void switchBank(bool useB)
@@ -470,6 +498,8 @@ private:
         outputHold=out!=lastOut?4:juce::jmax(0,outputHold-1);
         lastIn=in;lastOut=out;
         undo.setEnabled(!undoHistory.empty());redo.setEnabled(!redoHistory.empty());
+        const int chosen=preset.getSelectedId();
+        if(chosen>0&&browser.presetState(chosen-1)!=snapshot())preset.setSelectedId(0,juce::dontSendNotification);
         for(int i=0;i<4;++i)
         {
             auto& m=macros[(size_t)i];
@@ -487,7 +517,7 @@ private:
         repaint();
     }
     static void panel(juce::Graphics& g,juce::Rectangle<int> r){
-        g.setColour(juce::Colour(0xff101821));g.fillRoundedRectangle(r.toFloat(),6);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff202c38),0,(float)r.getY(),juce::Colour(0xff101821),0,(float)r.getBottom(),false));g.fillRoundedRectangle(r.toFloat(),6);
         g.setColour(juce::Colour(0xff34414d));g.drawRoundedRectangle(r.toFloat().reduced(0.5f),6,1);
     }
     MotionLook motionLook;
@@ -501,6 +531,7 @@ private:
     std::vector<Snapshot> undoHistory,redoHistory;
     MotionPresetBrowser browser;
     juce::TextButton browserButton;
+    juce::String selectedPresetId;
     bool bankBActive=false,macroDragging=false,learningDrag=false,armedLast=false;
     std::uint32_t lastIn=0,lastOut=0;
     int inputHold=0,outputHold=0;
