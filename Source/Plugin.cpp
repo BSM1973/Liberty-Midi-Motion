@@ -2,6 +2,7 @@
 #include "MidiFoundation.h"
 #include "PerformanceState.h"
 #include "MotionPresetBrowser.h"
+#include "MotionLiveMonitor.h"
 #include <vector>
 #include <array>
 #include <atomic>
@@ -10,6 +11,9 @@ class MotionProcessor final : public juce::AudioProcessor
 public:
     MotionProcessor() : AudioProcessor(BusesProperties()) {}
     MidiFoundation monitor;
+    MotionNoteTrace inputTrace,outputTrace;
+    MotionTransport transport;
+    double traceSampleRate=44100.0,traceMs=0.0;
     PerformanceState performance;
     std::atomic<int> uiScale{100};
     std::atomic<bool> french{true};
@@ -17,7 +21,7 @@ public:
     std::atomic<int> channel{1}, pitch{8192}, modulation{0};
     std::atomic<bool> panicRequested{false}, pitchDirty{false}, modDirty{false};
     const juce::String getName() const override { return "Liberty MIDI Motion"; }
-    void prepareToPlay(double, int) override {}
+    void prepareToPlay(double rate, int) override {traceSampleRate=rate>0?rate:44100.0;}
     void releaseResources() override {}
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
@@ -32,9 +36,11 @@ public:
     { return l.getMainInputChannelSet().isDisabled() && l.getMainOutputChannelSet().isDisabled(); }
     void processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override
     {
+        updateTransport();
         for (const auto metadata : midi)
         {
             auto msg = metadata.getMessage();
+            recordNote(inputTrace,msg,metadata.samplePosition);
             if(msg.isController())
                 performance.observe(msg.getChannel(),msg.getControllerNumber(),msg.getControllerValue(),channel.load());
             monitor.observe(msg.isNoteOn() ? msg.getNoteNumber() : -1,
@@ -63,8 +69,38 @@ public:
         }
         for (const auto metadata : midi)
         {
-            juce::ignoreUnused(metadata);
+            recordNote(outputTrace,metadata.getMessage(),metadata.samplePosition);
             monitor.forwarded();
+        }
+        traceMs+=1000.0*audio.getNumSamples()/traceSampleRate;
+        transport.elapsedMs.store((unsigned)std::fmod(traceMs,4294967296.0),std::memory_order_relaxed);
+    }
+    void recordNote(MotionNoteTrace& trace,const juce::MidiMessage& msg,int sample) noexcept
+    {
+        if(msg.isNoteOnOrOff())
+            trace.push((unsigned)std::fmod(traceMs+1000.0*juce::jmax(0,sample)/traceSampleRate,4294967296.0),msg.getNoteNumber(),msg.getVelocity(),msg.getChannel(),msg.isNoteOn());
+    }
+    void updateTransport()
+    {
+        transport.available.store(false);transport.bpm100.store(0);transport.numerator.store(0);transport.denominator.store(0);
+        transport.playing.store(0);transport.bar.store(-1);transport.beat.store(-1);transport.tick.store(-1);
+        if(auto* ph=getPlayHead())if(auto pos=ph->getPosition())
+        {
+            transport.available.store(true);transport.playing.store(pos->getIsPlaying()?1:0);
+            if(auto bpm=pos->getBpm())if(std::isfinite(*bpm)&&*bpm>0&&*bpm<10000)transport.bpm100.store((int)std::round(*bpm*100));
+            if(auto sig=pos->getTimeSignature())
+            {
+                transport.numerator.store(sig->numerator);transport.denominator.store(sig->denominator);
+                if(auto ppq=pos->getPpqPosition())if(auto start=pos->getPpqPositionOfLastBarStart())
+                {
+                    if(std::isfinite(*ppq)&&std::isfinite(*start)&&sig->denominator>0)
+                    {
+                        const double beats=(*ppq-*start)*sig->denominator/4.0;
+                        if(beats>=0&&beats<10000){transport.beat.store((int)beats+1);transport.tick.store((int)((beats-std::floor(beats))*960));}
+                    }
+                }
+            }
+            if(auto bars=pos->getBarCount())if(*bars>=0&&*bars<100000000)transport.bar.store((int)*bars+1);
         }
     }
     bool hasEditor() const override { return true; }
@@ -624,7 +660,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.1.11",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.0",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -651,24 +687,141 @@ public:
         auto wheels=foot.removeFromLeft(wheelAreaWidth()).removeFromBottom(17);
         g.drawFittedText("PITCH",wheels.removeFromLeft(wheels.getWidth()/2),juce::Justification::centred,1);
         g.drawFittedText("MOD",wheels,juce::Justification::centred,1);
-        r.removeFromBottom(8); panel(g,r); g.setFont(22.0f);
-        g.setColour(juce::Colour(0xffeffcfd)); g.drawText(tabName(active),r.reduced(18).removeFromTop(34),juce::Justification::centredLeft);
-        if(active==0){
-            auto body=r.reduced(22); body.removeFromTop(48);
-            auto display=body.removeFromTop(body.getHeight()*2/3);
-            g.setColour(juce::Colour(0xff080e14)); g.fillRoundedRectangle(display.toFloat(),5);
-            g.setColour(juce::Colour(0xff202c38));
-            for(int i=1;i<32;++i){auto x=display.getX()+display.getWidth()*i/32;g.drawVerticalLine(x,(float)display.getY(),(float)display.getBottom());}
-            for(int i=1;i<12;++i){auto y=display.getY()+display.getHeight()*i/12;g.drawHorizontalLine(y,(float)display.getX(),(float)display.getRight());}
-            g.setColour(juce::Colour(0xff69e4e8)); g.setFont(16.0f);
-            g.drawText(tr(u8"Suivi MIDI - \u00e9diteur piano roll en d\u00e9veloppement", "MIDI monitoring - piano roll editor not yet implemented"),display,juce::Justification::centred);
-            g.drawText(tr(u8"ENTR\u00c9E MIDI : ", "MIDI IN: ")+juce::String((juce::int64)p.monitor.inputEvents.load())+tr("     SORTIE MIDI : ", "     MIDI OUT: ")+juce::String((juce::int64)p.monitor.outputEvents.load()),body.removeFromTop(40),juce::Justification::centredLeft);
-            g.drawText(tr(u8"DERNI\u00c8RE NOTE : ", "LAST NOTE: ")+juce::String(p.monitor.lastNote.load())+tr(u8"     V\u00c9LOCIT\u00c9 : ", "     VELOCITY: ")+juce::String(p.monitor.lastVelocity.load()),body.removeFromTop(40),juce::Justification::centredLeft);
-        } else {
-            g.setFont(18.0f); g.drawText(tr(u8"Module en d\u00e9veloppement - transmission MIDI active", "Module under development - MIDI pass-through active"),r.reduced(24),juce::Justification::centred);
+        r.removeFromBottom(8);
+        if(active==0)drawHome(g,r);
+        else
+        {
+            panel(g,r);g.setColour(juce::Colour(0xffeffcfd));g.setFont(22.0f);
+            g.drawText(tabName(active),r.reduced(18).removeFromTop(34),juce::Justification::centredLeft);
+            g.setFont(18.0f);g.drawFittedText(tr(u8"Module en d\u00e9veloppement - transmission MIDI active","Module under development - MIDI pass-through active"),r.reduced(24),juce::Justification::centred,1);
         }
     }
 private:
+    static juce::String noteName(int n)
+    {
+        if(n<0)return "-";
+        return juce::MidiMessage::getMidiNoteName(n,true,true,4);
+    }
+    void homeTitle(juce::Graphics& g,juce::Rectangle<int> r,const juce::String& name,const juce::String& info={})
+    {
+        g.setColour(juce::Colour(0xffb7a16e));g.setFont(12.0f);
+        auto left=r.removeFromLeft(r.getWidth()*57/100);
+        g.drawFittedText(name,left.reduced(6,0),juce::Justification::centredLeft,1);
+        g.setColour(juce::Colour(0xff81919f));g.setFont(10.0f);
+        g.drawFittedText(info,r.reduced(6,0),juce::Justification::centredRight,1);
+    }
+    unsigned historyWindow() const
+    {
+        const auto bpm=p.transport.bpm100.load(),n=p.transport.numerator.load(),d=p.transport.denominator.load();
+        if(bpm>0&&n>0&&d>0)return (unsigned)juce::jlimit(1000.0,60000.0,6000000.0/bpm*4*n*4/d);
+        return 8000;
+    }
+    void drawTrace(juce::Graphics& g,juce::Rectangle<int> area,const MotionNoteTrace& trace,bool velocity,bool keyboardLabels)
+    {
+        if(area.getWidth()<20||area.getHeight()<20)return;
+        g.setColour(juce::Colour(0xff080e14));g.fillRoundedRectangle(area.toFloat(),3);
+        auto vel=velocity?area.removeFromBottom(juce::jlimit(12,48,area.getHeight()/5)):juce::Rectangle<int>();
+        auto grid=area;int low=48,high=72;
+        const auto count=trace.count.load(std::memory_order_acquire);
+        const auto first=count>MotionNoteTrace::capacity?count-MotionNoteTrace::capacity:0;
+        const auto now=p.transport.elapsedMs.load(),window=historyWindow();
+        for(unsigned i=first;i<count;++i){MotionNoteTrace::Event e;if(trace.read(i,e)&&now-e.tick<=window){low=juce::jmin(low,e.note);high=juce::jmax(high,e.note);}}
+        if(keyboardLabels)
+        {
+            auto keysArea=grid.removeFromLeft(30);
+            const int rows=high-low+1;
+            for(int i=0;i<rows;++i)
+            {
+                const int y=keysArea.getY()+i*keysArea.getHeight()/rows,yy=keysArea.getY()+(i+1)*keysArea.getHeight()/rows;
+                const int pc=(high-i)%12;const bool black=pc==1||pc==3||pc==6||pc==8||pc==10;
+                g.setColour(juce::Colour(black?0xff34414d:0xffaebdc9));g.fillRect(keysArea.getX(),y,keysArea.getWidth(),juce::jmax(1,yy-y-1));
+                if(pc==0&&yy-y>=7){g.setColour(juce::Colour(0xff101821));g.setFont(8.0f);g.drawFittedText(noteName(high-i),keysArea.getX(),y,keysArea.getWidth(),yy-y,juce::Justification::centred,1);}
+            }
+            if(velocity)vel.removeFromLeft(30);
+        }
+        const int rows=high-low+1;
+        g.setColour(juce::Colour(0xff202c38));
+        for(int i=0;i<=rows;++i)g.drawHorizontalLine(grid.getY()+i*grid.getHeight()/rows,(float)grid.getX(),(float)grid.getRight());
+        for(int i=0;i<=16;++i)
+        {
+            const int x=grid.getX()+i*grid.getWidth()/16;
+            g.setColour(juce::Colour(i%4==0?0xff52616d:0xff202c38));
+            g.drawVerticalLine(x,(float)grid.getY(),(float)grid.getBottom());
+        }
+        const unsigned colours[]={0xff32c5d5,0xff48d2a4,0xff7897df,0xffad86e5,0xffdca953,0xffdf789f};
+        for(unsigned i=first;i<count;++i)
+        {
+            MotionNoteTrace::Event e;if(!trace.read(i,e)||!e.on||now-e.tick>window)continue;
+            const auto age=now-e.tick;const int x=grid.getRight()-(int)((double)age*grid.getWidth()/window);
+            const int y=grid.getY()+(high-e.note)*grid.getHeight()/rows;
+            const auto c=juce::Colour(colours[e.channel%6]);g.setColour(c);
+            const int h=juce::jmax(2,grid.getHeight()/rows-1);
+            // Event markers, not inferred note durations.
+            g.fillRoundedRectangle((float)juce::jlimit(grid.getX(),grid.getRight()-2,x),(float)y,2.0f,(float)h,1);
+            if(velocity&&!vel.isEmpty())
+            {
+                const int vh=juce::jmax(1,vel.getHeight()*e.velocity/127);
+                g.fillRect(juce::jlimit(vel.getX(),vel.getRight()-2,x),vel.getBottom()-vh,2,vh);
+            }
+        }
+        g.setColour(juce::Colour(0xff32c5d5));g.drawVerticalLine(grid.getRight()-1,(float)grid.getY(),(float)grid.getBottom());
+    }
+    void drawMonitorPanel(juce::Graphics& g,juce::Rectangle<int> r,const MotionNoteTrace& trace,bool input)
+    {
+        panel(g,r);r=r.reduced(5);
+        homeTitle(g,r.removeFromTop(19),input?tr(u8"ENTR\u00c9E MIDI","MIDI INPUT"):tr("SORTIE MIDI","MIDI OUTPUT"));
+        auto stats=r.removeFromLeft(r.getWidth()*39/100).reduced(3,0);
+        const int line=juce::jmax(1,stats.getHeight()/4);
+        g.setColour(juce::Colour(0xff69e4e8));g.setFont(14.0f);
+        g.drawFittedText(noteName(trace.lastNote.load()),stats.removeFromTop(line),juce::Justification::centredLeft,1);
+        g.setColour(juce::Colour(0xffaebdc9));g.setFont(10.0f);
+        g.drawFittedText("VEL "+juce::String(trace.lastVelocity.load()),stats.removeFromTop(line),juce::Justification::centredLeft,1);
+        g.drawFittedText("CH "+juce::String(trace.lastChannel.load()),stats.removeFromTop(line),juce::Justification::centredLeft,1);
+        g.drawFittedText(juce::String((juce::int64)(input?p.monitor.inputEvents.load():p.monitor.outputEvents.load()))+" EVT",stats,juce::Justification::centredLeft,1);
+        drawTrace(g,r.reduced(2),trace,false,false);
+    }
+    void drawHome(juce::Graphics& g,juce::Rectangle<int> r)
+    {
+        auto right=r.removeFromRight(r.getWidth()*30/100);r.removeFromRight(4);
+        auto monitors=r.removeFromBottom(r.getHeight()*30/100);r.removeFromBottom(4);
+        panel(g,r);auto roll=r.reduced(5);
+        homeTitle(g,roll.removeFromTop(23),"PIANO ROLL MIDI",tr("HISTORIQUE REEL","LIVE HISTORY"));
+        drawTrace(g,roll,p.outputTrace,true,true);
+        auto input=monitors.removeFromLeft((monitors.getWidth()-4)/2);monitors.removeFromLeft(4);
+        drawMonitorPanel(g,input,p.inputTrace,true);drawMonitorPanel(g,monitors,p.outputTrace,false);
+        auto macro=right.removeFromTop(right.getHeight()*45/100);right.removeFromTop(4);
+        panel(g,macro);macro=macro.reduced(5);
+        homeTitle(g,macro.removeFromTop(19),tr("MACROS DE PERFORMANCE","PERFORMANCE MACROS"),"CC 20-23");
+        const char* fr[]={u8"\u00c9NERGIE",u8"DENSIT\u00c9","LARGEUR","MORPH"};const char* en[]={"ENERGY","DENSITY","SPREAD","MORPH"};
+        for(int row=0;row<2;++row)
+        {
+            auto strip=macro.removeFromTop(row==0?macro.getHeight()/2:macro.getHeight());
+            for(int col=0;col<2;++col)
+            {
+                const int i=row*2+col;auto cell=strip.removeFromLeft(col==0?strip.getWidth()/2:strip.getWidth()).reduced(3,2);
+                const int val=p.performance.values[i].load();const int h=juce::jmax(1,cell.getHeight()/3);
+                g.setColour(juce::Colour(0xffaebdc9));g.setFont(10.0f);g.drawFittedText(tr(fr[i],en[i]),cell.removeFromTop(h),juce::Justification::centredLeft,1);
+                auto bar=cell.removeFromTop(h).reduced(1,2);
+                g.setColour(juce::Colour(0xff080e14));g.fillRoundedRectangle(bar.toFloat(),2);
+                g.setColour(juce::Colour(p.performance.routes[i].load()>=0?0xff48d2a4:0xff32c5d5));g.fillRoundedRectangle(bar.withWidth(bar.getWidth()*val/127).toFloat(),2);
+                g.setFont(10.0f);g.drawFittedText("CC "+juce::String(20+i)+" | "+juce::String((val*100+63)/127)+"%",cell,juce::Justification::centredLeft,1);
+            }
+        }
+        auto global=right.removeFromTop(right.getHeight()*38/100);right.removeFromTop(4);
+        panel(g,global);global=global.reduced(5);
+        homeTitle(g,global.removeFromTop(19),tr("PERFORMANCE GLOBALE","GLOBAL PERFORMANCE"));
+        g.setColour(juce::Colour(0xffaebdc9));g.setFont(11.0f);
+        g.drawFittedText(tr(u8"Transformations MIDI en d\u00e9veloppement","MIDI transformations under development"),global.reduced(3),juce::Justification::centred,2);
+        panel(g,right);right=right.reduced(5);
+        homeTitle(g,right.removeFromTop(19),"TEMPO & SYNC",p.transport.available.load()?tr(u8"H\u00d4TE","HOST"):tr("NON FOURNI","UNAVAILABLE"));
+        const int bpm=p.transport.bpm100.load(),n=p.transport.numerator.load(),d=p.transport.denominator.load();
+        auto row=right.removeFromTop(right.getHeight()/2);g.setColour(juce::Colour(0xff69e4e8));g.setFont(17.0f);
+        g.drawFittedText(bpm>0?juce::String(bpm/100.0,2)+" BPM":"- BPM",row.removeFromLeft(row.getWidth()/2),juce::Justification::centred,1);
+        g.setFont(11.0f);g.drawFittedText(n>0&&d>0?juce::String(n)+"/"+juce::String(d):"-/-",row,juce::Justification::centred,1);
+        g.setColour(juce::Colour(0xffaebdc9));g.setFont(10.0f);
+        auto number=[](int v){return v>=0?juce::String(v):juce::String("-");};
+        g.drawFittedText((p.transport.available.load()?(p.transport.playing.load()?tr("LECTURE","PLAY"):tr(u8"ARR\u00caT","STOP")):juce::String("-"))+" | "+number(p.transport.bar.load())+":"+number(p.transport.beat.load())+":"+number(p.transport.tick.load()),right,juce::Justification::centred,1);
+    }
     juce::String tr(const char* fr, const char* en) const
     { return juce::String::fromUTF8(p.french.load() ? fr : en); }
     juce::String tabName(int i) const

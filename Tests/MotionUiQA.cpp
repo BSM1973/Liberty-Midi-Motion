@@ -28,6 +28,8 @@ int main(int argc,char** argv)
         cc|=m.isController()&&m.getControllerNumber()==20&&m.getControllerValue()==99&&m.getChannel()==1;
     }
     if(!note||!cc)return 7;
+    MotionNoteTrace::Event e;
+    if(processor.inputTrace.count.load()!=1||processor.outputTrace.count.load()!=1||!processor.inputTrace.read(0,e)||e.note!=60||!e.on||e.channel!=2||e.velocity!=100)return 25;
     midi.clear();processor.performance.learnTarget.store(1);
     midi.addEvent(juce::MidiMessage::controllerEvent(4,74,77),32);
     processor.processBlock(audio,midi);
@@ -56,9 +58,13 @@ int main(int argc,char** argv)
         macro|=m.isController()&&m.getControllerNumber()>=20&&m.getControllerNumber()<=23;
     }
     if(!release||!bend||!mod||macro)return 12;
+    if(!processor.inputTrace.read(1,e)||e.on||e.note!=60||e.channel!=2)return 26;
     midi.clear();processor.performance.setBypass(false);processor.processBlock(audio,midi);
     int macros=0;for(const auto event:midi){auto m=event.getMessage();if(m.isController()&&m.getControllerNumber()>=20&&m.getControllerNumber()<=23)++macros;}
     if(macros!=4)return 13;
+    MotionNoteTrace wrap;
+    for(unsigned i=0;i<600;++i)wrap.push(i,60,90,1,true);
+    if(wrap.read(0,e)||!wrap.read(599,e)||e.tick!=599||e.note!=60)return 27;
     MotionProcessor visualProcessor;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
     juce::String workflowReport;
@@ -80,6 +86,16 @@ int main(int argc,char** argv)
     const int heights[]={562,750,937,1125,720,530};
     const char* labels[]={"75","100","125","150","13inch-model","minimum"};
     const int scales[]={75,100,125,150,100,75};
+    // Real processor MIDI events feed populated QA views, never production demo notes.
+    captureProcessor.prepareToPlay(48000,4800);
+    juce::AudioBuffer<float> captureAudio(1,4800);
+    for(int i=0;i<64;++i)
+    {
+        juce::MidiBuffer events;
+        if(i%3==0)events.addEvent(juce::MidiMessage::noteOn(1+i%4,48+(i*7)%25,(juce::uint8)(55+i%65)),100);
+        if(i%3==1)events.addEvent(juce::MidiMessage::noteOff(1+(i-1)%4,48+((i-1)*7)%25),200);
+        captureProcessor.processBlock(captureAudio,events);
+    }
     int total=0;
     for(int i=0;i<6;++i)for(bool fr:{true,false})for(bool lib:{false,true})
     {
