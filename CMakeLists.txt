@@ -1,4 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
+# Pin a backwards-compatible deployment target before compiler detection.
+if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS deployment target")
+endif()
 project(LibertyMidiMotion VERSION 0.4.4 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
