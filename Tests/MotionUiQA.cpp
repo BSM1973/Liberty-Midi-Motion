@@ -582,6 +582,21 @@ int main(int argc,char** argv)
         proc->prepareToPlay(48000,6000);proc->setSync({true,12000,44,16});proc->setArp({true,4,1,0,50});v.steps[0]={true,7,93,50};proc->setSeq(v);juce::MidiBuffer ev;juce::AudioBuffer<float> audio(1,6000);ev.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);proc->processBlock(audio,ev);
         int ons=0;for(auto event:ev)if(event.getMessage().isNoteOn()){++ons;if(event.getMessage().getNoteNumber()!=67||event.getMessage().getVelocity()!=93)return 172;}if(ons!=1)return 173;
     }
+    std::cerr<<"[NativeGeometry] SEQ advanced lanes and groove"<<std::endl;
+    {
+        auto unit=std::make_unique<MotionSeqEngine>();unit->prepare();MotionSeqSettings v;v.enabled=true;v.swing=25;v.transpose=2;v.gateScale=50;v.velocityScale=150;
+        v.steps[0]={true,3,80,80,100,2};v.steps[1]={true,0,80,80,0,4};juce::MidiBuffer ev;ev.addEvent(juce::MidiMessage::noteOn(2,60,(juce::uint8)100),0);
+        unit->process(ev,12000,48000,120,0,v,false,false);
+        const int onAt[]={0,3750},offAt[]={1500,5250};int on=0,off=0;
+        for(auto event:ev){const auto m=event.getMessage();if(m.isNoteOn()){if(on>=2||event.samplePosition!=onAt[on]||m.getNoteNumber()!=65||m.getVelocity()!=120)return 179;++on;}if(m.isNoteOff()){if(off>=2||event.samplePosition!=offAt[off])return 180;++off;}}
+        if(on!=2||off!=2)return 181;
+        juce::XmlElement state("State");motionWriteSeq(state,v);if(motionReadSeq(state)!=v)return 182;
+        const unsigned legacy=1u|(12u<<1)|(100u<<6)|(70u<<13);auto old=MotionSeqStep::decode(legacy);if(old.probability!=100||old.ratchet!=1)return 183;
+        auto tempoUnit=std::make_unique<MotionSeqEngine>();tempoUnit->prepare();MotionSeqSettings timing;timing.enabled=true;timing.steps[0].ratchet=2;timing.steps[0].gate=50;
+        ev.clear();ev.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);tempoUnit->process(ev,1000,48000,120,0,timing,false,false);
+        ev.clear();tempoUnit->process(ev,8000,48000,60,1000.0/24000.0,timing,false,false);
+        bool firstOff=false,repeatOn=false,repeatOff=false;for(auto event:ev){auto m=event.getMessage();firstOff|=m.isNoteOff()&&event.samplePosition==1000;repeatOn|=m.isNoteOn()&&event.samplePosition==4000;repeatOff|=m.isNoteOff()&&event.samplePosition==7000;}if(!firstOff||!repeatOn||!repeatOff)return 184;
+    }
     std::cerr<<"[NativeGeometry] editor and presets"<<std::endl;
     auto visualProcessorStorage=std::make_unique<MotionProcessor>();auto& visualProcessor=*visualProcessorStorage;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
@@ -695,7 +710,7 @@ int main(int argc,char** argv)
         {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 137;stream.flush();}
         if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 138;
     }
-    {MotionSeqSettings v;v.enabled=true;for(int i=0;i<16;++i){v.steps[i].on=i%3!=1;v.steps[i].pitch=(i%5)*3;v.steps[i].velocity=60+i*4;v.steps[i].gate=40+i*3;}captureProcessor.setSeq(v);}
+    {MotionSeqSettings v;v.enabled=true;for(int i=0;i<16;++i){v.steps[i].on=i%3!=1;v.steps[i].pitch=(i%5)*3;v.steps[i].velocity=60+i*4;v.steps[i].gate=40+i*3;v.steps[i].probability=i%5==0?50:100;v.steps[i].ratchet=1+i%4;}v.swing=20;captureProcessor.setSeq(v);}
     for(int i=0;i<16;++i){juce::MidiBuffer events;if(i==0)events.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);captureProcessor.processBlock(captureAudio,events);}
     for(int i=0;i<6;++i)for(bool fr:{true,false})
     {
