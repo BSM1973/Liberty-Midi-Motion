@@ -389,6 +389,23 @@ int main(int argc,char** argv)
         arpTiming+=juce::String(buffer)+","+juce::String(blocks)+","+juce::String(total/blocks,3)+","+juce::String(peak,3)+","+juce::String(on)+","+juce::String(off)+"\n";
     }
     if(!dir.getChildFile("arp-timing.csv").replaceWithText(arpTiming))return 114;
+    std::cerr<<"[NativeGeometry] ARP pattern bank"<<std::endl;
+    {
+        auto patEngine=std::make_unique<MotionArpEngine>();patEngine->prepare();
+        MotionArpSettings a{true,4,1,0,50};a.accent=50;
+        MotionArpPattern pattern;pattern.length=8;for(int i=0;i<32;++i)pattern.setStep(i,0);pattern.setStep(0,7);pattern.setStep(2,3);
+        juce::MidiBuffer events;events.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)80),0);
+        patEngine->process(events,24000,48000,120,0,a,false,false,pattern);
+        int ons=0,offs=0;for(auto e:events){auto m=e.getMessage();if(m.isNoteOn()){if(ons>=2||e.samplePosition!=(ons==0?0:12000)||m.getVelocity()!=(ons==0?120:80))return 116;++ons;}if(m.isNoteOff())++offs;}
+        if(ons!=2||offs!=2)return 117;
+        a.pattern=3;for(int i=0;i<32;++i)pattern.setStep(i,3);
+        events.clear();patEngine->process(events,6000,48000,120,1,a,false,false,pattern);
+        bool changed=false;for(auto e:events)changed|=e.getMessage().isNoteOn()&&e.samplePosition==0;if(!changed)return 118;
+        auto proc=std::make_unique<MotionProcessor>();proc->setArp(a);pattern.length=24;pattern.setStep(17,5);proc->setArpPattern(3,pattern);
+        juce::MemoryBlock state;proc->getStateInformation(state);auto restored=std::make_unique<MotionProcessor>();restored->setStateInformation(state.getData(),(int)state.getSize());
+        if(!(restored->arpSettings()==a)||restored->arpBank()!=proc->arpBank())return 119;
+        for(int slot=0;slot<16;++slot)for(int len:{8,16,24,32}){auto p=MotionArpPattern::factory(slot);p.length=len;p.sanitize();if(p.length!=len)return 120;}
+    }
     std::cerr<<"[NativeGeometry] editor and presets"<<std::endl;
     auto visualProcessorStorage=std::make_unique<MotionProcessor>();auto& visualProcessor=*visualProcessorStorage;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
@@ -398,6 +415,7 @@ int main(int argc,char** argv)
         if(!headerEditor.qualifyMacroRouting(workflowReport)){std::cerr<<workflowReport.toStdString();return 65;}
         if(!headerEditor.qualifyMatrixWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 70;}
         if(!headerEditor.qualifyArpDynamics(workflowReport)){std::cerr<<workflowReport.toStdString();return 115;}
+        if(!headerEditor.qualifyArpPatternWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 121;}
         if(!headerEditor.qualifyWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 14;}
     }
     {
@@ -480,6 +498,15 @@ int main(int argc,char** argv)
         auto file=dir.getChildFile(juce::String(labels[i])+"-"+(fr?"fr":"en")+"-arp.png");
         {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 90;stream.flush();}
         if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 91;
+    }
+    {auto a=captureProcessor.arpSettings();a.pattern=2;captureProcessor.setArp(a);auto pattern=captureProcessor.arpPattern(2);pattern.length=32;captureProcessor.setArpPattern(2,pattern);}
+    for(int i=0;i<6;++i)for(bool fr:{true,false})
+    {
+        juce::String report;if(!editor.qualifyArp(widths[i],heights[i],fr,report,scales[i])){std::cerr<<report.toStdString();return 122;}
+        auto image=editor.createComponentSnapshot(editor.getLocalBounds());if(!motionHasVisibleContent(image))return 123;
+        auto file=dir.getChildFile(juce::String(labels[i])+"-"+(fr?"fr":"en")+"-arp-pattern32.png");
+        {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 124;stream.flush();}
+        if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 125;
     }
     std::cout<<"Native child geometry checks and PNG captures: "<<total<<"; plus 12 matrix and 4 context-menu item-render images\n";
     return total==24?0:6;

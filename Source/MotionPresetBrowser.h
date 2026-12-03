@@ -5,6 +5,28 @@
 #include <functional>
 #include <vector>
 
+inline void motionWriteArpBank(juce::XmlElement& x,const MotionArpBank& bank)
+{
+    auto* node=x.createNewChildElement("ArpBank");
+    for(int i=0;i<16;++i)
+    {
+        auto* p=node->createNewChildElement("Pattern");p->setAttribute("slot",i);p->setAttribute("length",bank[i].length);
+        for(int j=0;j<4;++j)p->setAttribute("w"+juce::String(j),juce::String((juce::int64)bank[i].words[j]));
+    }
+}
+inline MotionArpBank motionReadArpBank(const juce::XmlElement& x)
+{
+    auto bank=motionDefaultArpBank();
+    if(auto* node=x.getChildByName("ArpBank"))for(auto* p=node->getFirstChildElement();p;p=p->getNextElement())
+    {
+        if(!p->hasTagName("Pattern"))continue;
+        const int i=p->getIntAttribute("slot",-1);if(i<0||i>=16)continue;
+        auto& dst=bank[i];dst.length=p->getIntAttribute("length",16);
+        for(int j=0;j<4;++j){const auto v=p->getStringAttribute("w"+juce::String(j),juce::String((juce::int64)dst.words[j])).getLargeIntValue();if(v>=0&&v<=4294967295LL)dst.words[j]=(std::uint32_t)v;}
+        dst.sanitize();
+    }
+    return bank;
+}
 class MotionPresetBrowser final : public juce::Component, private juce::ListBoxModel
 {
     struct Entry { juce::String id,name,category; MotionSnapshot state; bool user=false; };
@@ -46,7 +68,7 @@ public:
         if(isolatedDirectory==juce::File()){report+="Test directory required";return false;}
         open();
         const int initial=count();
-        MotionSnapshot sample;sample.values={20,40,60,80};sample.channel=5;sample.routes={20,-1,74,-1};sample.globals={-7,120,65,20};sample.globalRoutes={-1,199,-1,-1};sample.sync={true,13550,68,8};sample.maps[0]=PerformanceState::makeMap(2,32,96);sample.matrix[0]=PerformanceState::makeRoute(0,7,111,1);sample.matrix[3]=PerformanceState::makeRoute(0,90,12,2);sample.arp={true,7,3,2,55};sample.arp.swing=25;sample.arp.velocity=137;sample.arp.repeat=3;sample.arp.probability=83;sample.arp.accent=42;
+        MotionSnapshot sample;sample.values={20,40,60,80};sample.channel=5;sample.routes={20,-1,74,-1};sample.globals={-7,120,65,20};sample.globalRoutes={-1,199,-1,-1};sample.sync={true,13550,68,8};sample.maps[0]=PerformanceState::makeMap(2,32,96);sample.matrix[0]=PerformanceState::makeRoute(0,7,111,1);sample.matrix[3]=PerformanceState::makeRoute(0,90,12,2);sample.arp={true,7,3,2,55};sample.arp.swing=25;sample.arp.velocity=137;sample.arp.repeat=3;sample.arp.probability=83;sample.arp.accent=42;sample.arp.pattern=11;sample.arpBank[11].length=24;sample.arpBank[11].setStep(7,5);
         capture=[sample]{return sample;};
         name.setText("QA isolated preset",false);saveUser();
         if(count()!=initial+1){report+="User save";return false;}
@@ -123,6 +145,7 @@ public:
             e.state.channel=xml->getIntAttribute("channel",1);e.state.bypass=xml->getBoolAttribute("bypass");
             e.state.sync.internal=xml->getBoolAttribute("internal",false);e.state.sync.bpm100=xml->getIntAttribute("bpm100",12000);e.state.sync.signature=xml->getIntAttribute("signature",44);e.state.sync.division=xml->getIntAttribute("division",16);
             e.state.arp=MotionArpSettings::decode(xml->getIntAttribute("arp",MotionArpSettings{}.pack()),xml->getIntAttribute("arpDynamics",MotionArpSettings{}.dynamicsPack()));
+            e.state.arpBank=motionReadArpBank(*xml);
             e.state.sanitize();entries.push_back(e);
         }
         favorites.clear();
@@ -228,7 +251,7 @@ private:
         if(label.isEmpty()||!capture){status.setText(tr("Nom requis","Name required"),juce::dontSendNotification);return;}
         auto dir=directory();auto id=juce::Uuid().toString();
         auto state=capture();state.sanitize();
-        juce::XmlElement x("MotionPreset");x.setAttribute("name",label);x.setAttribute("channel",state.channel);x.setAttribute("bypass",state.bypass);x.setAttribute("internal",state.sync.internal);x.setAttribute("bpm100",state.sync.bpm100);x.setAttribute("signature",state.sync.signature);x.setAttribute("division",state.sync.division);x.setAttribute("arp",state.arp.pack());x.setAttribute("arpDynamics",state.arp.dynamicsPack());
+        juce::XmlElement x("MotionPreset");x.setAttribute("name",label);x.setAttribute("channel",state.channel);x.setAttribute("bypass",state.bypass);x.setAttribute("internal",state.sync.internal);x.setAttribute("bpm100",state.sync.bpm100);x.setAttribute("signature",state.sync.signature);x.setAttribute("division",state.sync.division);x.setAttribute("arp",state.arp.pack());x.setAttribute("arpDynamics",state.arp.dynamicsPack());motionWriteArpBank(x,state.arpBank);
         for(int i=0;i<4;++i){x.setAttribute("v"+juce::String(i),state.values[i]);x.setAttribute("r"+juce::String(i),state.routes[i]);x.setAttribute("g"+juce::String(i),state.globals[i]);x.setAttribute("gr"+juce::String(i),state.globalRoutes[i]);x.setAttribute("map"+juce::String(i),state.maps[i]);x.setAttribute("matrix"+juce::String(i),state.matrix[i]);}
         if(!dir.createDirectory().wasOk()||!dir.getChildFile(id+".motionpreset").replaceWithText(x.toString()))
         {status.setText(tr("Erreur de sauvegarde","Save failed"),juce::dontSendNotification);return;}

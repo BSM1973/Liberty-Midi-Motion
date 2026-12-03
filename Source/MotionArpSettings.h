@@ -1,18 +1,20 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include "MotionArpPattern.h"
 struct MotionArpSettings
 {
     bool enabled=false;int rate=4,octaves=1,mode=0,gate=70;
     bool hold=false,latch=false,retrigger=false;
     int swing=0,velocity=100,repeat=1,probability=100,accent=0;
+    int pattern=0;
     static constexpr std::array<double,12> quarters{4.,2.,1.,.5,.25,.125,2./3,1./3,1./6,1./12,.75,.375};
-    void sanitize() noexcept{rate=std::clamp(rate,0,11);octaves=std::clamp(octaves,1,8);mode=std::clamp(mode,0,8);gate=std::clamp(gate,5,100);swing=std::clamp(swing,0,50);velocity=std::clamp(velocity,1,200);repeat=std::clamp(repeat,1,4);probability=std::clamp(probability,0,100);accent=std::clamp(accent,0,100);}
-    int pack() const noexcept{return (enabled?1:0)|(rate<<1)|((octaves-1)<<5)|((mode&7)<<8)|(gate<<11)|((mode>>3)<<18)|(hold?1<<19:0)|(latch?1<<20:0)|(retrigger?1<<21:0);}
+    void sanitize() noexcept{rate=std::clamp(rate,0,11);octaves=std::clamp(octaves,1,8);mode=std::clamp(mode,0,8);gate=std::clamp(gate,5,100);swing=std::clamp(swing,0,50);velocity=std::clamp(velocity,1,200);repeat=std::clamp(repeat,1,4);probability=std::clamp(probability,0,100);accent=std::clamp(accent,0,100);pattern=std::clamp(pattern,0,15);}
+    int pack() const noexcept{return (enabled?1:0)|(rate<<1)|((octaves-1)<<5)|((mode&7)<<8)|(gate<<11)|((mode>>3)<<18)|(hold?1<<19:0)|(latch?1<<20:0)|(retrigger?1<<21:0)|(pattern<<22);}
     static MotionArpSettings unpack(int p) noexcept
     {
-        if(p<0||p>=4194304)return {};
-        MotionArpSettings a{(p&1)!=0,(p>>1)&15,((p>>5)&7)+1,((p>>8)&7)|((p>>18)&1)*8,(p>>11)&127,(p&(1<<19))!=0,(p&(1<<20))!=0,(p&(1<<21))!=0};a.sanitize();return a;
+        if(p<0||p>=67108864)return {};
+        MotionArpSettings a{(p&1)!=0,(p>>1)&15,((p>>5)&7)+1,((p>>8)&7)|((p>>18)&1)*8,(p>>11)&127,(p&(1<<19))!=0,(p&(1<<20))!=0,(p&(1<<21))!=0};a.pattern=(p>>22)&15;a.sanitize();return a;
     }
     int dynamicsPack()const noexcept{return swing|(velocity<<6)|((repeat-1)<<14)|(probability<<16)|(accent<<23);}
     void readDynamics(int p)noexcept
