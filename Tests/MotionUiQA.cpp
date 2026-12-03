@@ -340,18 +340,18 @@ int main(int argc,char** argv)
         for(int step=0;step<oct;++step){juce::MidiBuffer events;if(step==0)events.addEvent(juce::MidiMessage::noteOn(1,36,(juce::uint8)100),0);unit->process(events,span,48000,120,step*q,a,false,false);int ons=0;for(auto event:events)if(event.getMessage().isNoteOn()){++ons;if(event.getMessage().getNoteNumber()!=36+step*12||event.samplePosition!=0)return 97;}if(ons!=1)return 98;}
     }
     auto retainedArp=std::make_unique<MotionArpEngine>();retainedArp->prepare();
-    MotionArpSettings retained{true,4,1,0,50,true,false,true};
+    MotionArpSettings arpRetentionSettings{true,4,1,0,50,true,false,true};
     arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);arpMidi.addEvent(juce::MidiMessage::noteOff(1,60),10);
-    retainedArp->process(arpMidi,6000,48000,120,0,retained,false,false);if(retainedArp->heldKeys.load()!=1)return 99;
-    retained.hold=false;arpMidi.clear();retainedArp->process(arpMidi,6000,48000,120,.25,retained,false,false);if(retainedArp->heldKeys.load()!=0)return 100;
-    retained.latch=true;arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);arpMidi.addEvent(juce::MidiMessage::noteOff(1,60),10);
-    retainedArp->process(arpMidi,6000,48000,120,.5,retained,false,false);if(retainedArp->heldKeys.load()!=1)return 101;
+    retainedArp->process(arpMidi,6000,48000,120,0,arpRetentionSettings,false,false);if(retainedArp->heldKeys.load()!=1)return 99;
+    arpRetentionSettings.hold=false;arpMidi.clear();retainedArp->process(arpMidi,6000,48000,120,.25,arpRetentionSettings,false,false);if(retainedArp->heldKeys.load()!=0)return 100;
+    arpRetentionSettings.latch=true;arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);arpMidi.addEvent(juce::MidiMessage::noteOff(1,60),10);
+    retainedArp->process(arpMidi,6000,48000,120,.5,arpRetentionSettings,false,false);if(retainedArp->heldKeys.load()!=1)return 101;
     arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::noteOn(1,65,(juce::uint8)100),0);
-    retainedArp->process(arpMidi,6000,48000,120,.75,retained,false,false);if(retainedArp->heldKeys.load()!=1||retainedArp->playedNote.load()!=65)return 102;
-    retained.latch=false;arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::controllerEvent(1,64,127),0);arpMidi.addEvent(juce::MidiMessage::noteOff(1,65),10);
-    retainedArp->process(arpMidi,6000,48000,120,1,retained,false,false);if(retainedArp->heldKeys.load()!=1)return 103;
-    arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::controllerEvent(1,64,0),0);retainedArp->process(arpMidi,6000,48000,120,1.25,retained,false,false);if(retainedArp->heldKeys.load()!=0)return 104;
-    retained.mode=8;retained.hold=true;retained.latch=true;if(!(MotionArpSettings::unpack(retained.pack())==retained))return 105;
+    retainedArp->process(arpMidi,6000,48000,120,.75,arpRetentionSettings,false,false);if(retainedArp->heldKeys.load()!=1||retainedArp->playedNote.load()!=65)return 102;
+    arpRetentionSettings.latch=false;arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::controllerEvent(1,64,127),0);arpMidi.addEvent(juce::MidiMessage::noteOff(1,65),10);
+    retainedArp->process(arpMidi,6000,48000,120,1,arpRetentionSettings,false,false);if(retainedArp->heldKeys.load()!=1)return 103;
+    arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::controllerEvent(1,64,0),0);retainedArp->process(arpMidi,6000,48000,120,1.25,arpRetentionSettings,false,false);if(retainedArp->heldKeys.load()!=0)return 104;
+    arpRetentionSettings.mode=8;arpRetentionSettings.hold=true;arpRetentionSettings.latch=true;if(!(MotionArpSettings::unpack(arpRetentionSettings.pack())==arpRetentionSettings))return 105;
     // Remaining gate duration follows tempo changes.
     auto tempoArp=std::make_unique<MotionArpEngine>();tempoArp->prepare();arpMidi.clear();arpMidi.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);
     tempoArp->process(arpMidi,1000,48000,120,0,{true,4,1,0,50},false,false);

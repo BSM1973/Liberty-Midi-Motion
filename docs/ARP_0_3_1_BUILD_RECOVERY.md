@@ -1,0 +1,2 @@
+# v0.3.1 build recovery
+Run 47093916222 failed on both platforms during compilation of MotionUiQA.cpp. MSVC C2371 and Clang redefinition diagnostics identify the duplicate retained variable (bool line 104, MotionArpSettings line 343). Rename only the ARP retention settings variable and its uses to arpRetentionSettings. Existing bool regression check unchanged. No production code, assertions, UI or version changed. All tests must execute on both platforms before proceeding to v0.3.2.
