@@ -1,5 +1,6 @@
 #include "MidiFoundation.h"
 #include "PerformanceState.h"
+#include "MotionSnapshot.h"
 int main()
 {
     MidiFoundation m;
@@ -26,5 +27,12 @@ int main()
     p.learnTarget.store(3);p.observe(1,123,0,1);
     if(p.learnTarget.load()!=3||p.routes[3].load()!=-1) return 13;
     p.apply({1,2,3,4}); if(p.snapshot()!=PerformanceState::Values{1,2,3,4}||p.takeDirty()!=15) return 14;
+    MotionSnapshot a,b;
+    if(a!=b) return 15;
+    a.values={-1,128,64,100};a.routes={330,330,2048,123};a.channel=17;
+    a.sanitize();
+    if(a.values!=PerformanceState::Values{0,127,64,100}||a.routes!=PerformanceState::Values{330,-1,-1,-1}||a.channel!=16) return 16;
+    b=a;if(a!=b)return 17;
+    b.bypass=true;if(a==b)return 18;
     return 0;
 }
