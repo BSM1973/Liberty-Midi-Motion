@@ -261,6 +261,45 @@ int main(int argc,char** argv)
         denseReport+=juce::String(buffer)+","+juce::String(trials)+","+juce::String(onSum/trials,3)+","+juce::String(onPeak,3)+","+juce::String(offSum/trials,3)+","+juce::String(offPeak,3)+"\n";
     }
     if(!dir.getChildFile("dense-load.csv").replaceWithText(denseReport))return 69;
+    std::cerr<<"[NativeGeometry] indexed FIFO and endurance"<<std::endl;
+    auto enduranceStorage=std::make_unique<MotionGlobalEngine>();auto& endurance=*enduranceStorage;endurance.prepare(32);
+    juce::MidiBuffer burst;burst.ensureSize(65536);
+    // Repeated same input pitch across changed transpose: releases match onset FIFO.
+    burst.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),0);
+    endurance.process(burst,32,48000,120,0,{0,100,100,0},false);
+    burst.clear();burst.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)90),0);
+    endurance.process(burst,32,48000,120,0,{12,100,100,0},false);
+    for(int expected:{60,72})
+    {
+        burst.clear();burst.addEvent(juce::MidiMessage::noteOff(1,60),3);
+        endurance.process(burst,32,48000,120,0,{-12,100,100,0},false);
+        bool matched=false;for(auto e:burst)matched|=e.getMessage().isNoteOff()&&e.getMessage().getNoteNumber()==expected&&e.samplePosition==3;
+        if(!matched)return 75;
+    }
+    if(endurance.allocatedVoices()!=0)return 76;
+    // 10,000 blocks, 16 channels, same pitches repeated; test actual free-slot reuse.
+    int endOn=0,endOff=0;
+    for(int i=0;i<10000;++i)
+    {
+        burst.clear();
+        for(int ch=1;ch<=16;++ch)
+        {
+            if(i%2==0)burst.addEvent(juce::MidiMessage::noteOn(ch,60,(juce::uint8)100),0);
+            else burst.addEvent(juce::MidiMessage::noteOff(ch,60),1);
+        }
+        endurance.process(burst,32,48000,120,0,{0,100,100,0},false);
+        for(auto e:burst){auto m=e.getMessage();if(m.isNoteOn())++endOn;if(m.isNoteOff())++endOff;}
+        if(endurance.allocatedVoices()!=(i%2==0?16:0))return 77;
+    }
+    if(endOn!=80000||endOff!=80000)return 78;
+    // All eight learn targets bound one at a time; all eight CCs arrive in one real block.
+    auto learnStorage=std::make_unique<MotionProcessor>();auto& multiLearn=*learnStorage;multiLearn.prepareToPlay(48000,256);
+    juce::AudioBuffer<float> learnAudio(1,256);
+    for(int i=0;i<8;++i){multiLearn.performance.learnTarget.store(i);burst.clear();burst.addEvent(juce::MidiMessage::controllerEvent(2,70+i,20),0);multiLearn.processBlock(learnAudio,burst);}
+    burst.clear();for(int i=0;i<8;++i)burst.addEvent(juce::MidiMessage::controllerEvent(2,70+i,127),i);
+    multiLearn.processBlock(learnAudio,burst);
+    for(int i=0;i<8;++i){if(multiLearn.performance.routeFor(i).load()!=198+i)return 79;}
+    if(multiLearn.performance.snapshot()!=PerformanceState::Values{127,127,127,127}||multiLearn.performance.globals()!=PerformanceState::globalMax)return 80;
     std::cerr<<"[NativeGeometry] editor and presets"<<std::endl;
     auto visualProcessorStorage=std::make_unique<MotionProcessor>();auto& visualProcessor=*visualProcessorStorage;
     auto headerDirectory=dir.getChildFile("test-header-"+juce::Uuid().toString());
@@ -270,6 +309,11 @@ int main(int argc,char** argv)
         if(!headerEditor.qualifyMacroRouting(workflowReport)){std::cerr<<workflowReport.toStdString();return 65;}
         if(!headerEditor.qualifyMatrixWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 70;}
         if(!headerEditor.qualifyWorkflow(workflowReport)){std::cerr<<workflowReport.toStdString();return 14;}
+    }
+    {
+        auto liveProcessor=std::make_unique<MotionProcessor>();
+        auto liveEditor=std::make_unique<MotionEditor>(*liveProcessor,headerDirectory);
+        if(!liveEditor->qualifyLivePreset(workflowReport)){std::cerr<<workflowReport.toStdString();return 81;}
     }
     if(!headerDirectory.deleteRecursively())return 17;
     std::cerr<<"[NativeGeometry] native capture setup"<<std::endl;
@@ -331,6 +375,6 @@ int main(int argc,char** argv)
         {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 73;stream.flush();}
         if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 74;
     }
-    std::cout<<"Native child geometry checks and PNG captures: "<<total<<"; plus 4 context-menu item-render images\n";
+    std::cout<<"Native child geometry checks and PNG captures: "<<total<<"; plus 12 matrix and 4 context-menu item-render images\n";
     return total==24?0:6;
 }

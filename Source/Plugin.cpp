@@ -674,6 +674,20 @@ public:
             if(!motionCheckComboText(*box,report)||!motionCheckComboOptions(*box,report))return false;
         return motionCheckComboText(matrixSource,report)&&motionCheckComboOptions(matrixSource,report);
     }
+    bool qualifyLivePreset(juce::String& report)
+    {
+        const auto initial=snapshot();
+        p.prepareToPlay(48000,256);
+        p.performance.setGlobal(0,12);
+        juce::AudioBuffer<float> audio(1,256);juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(2,60,(juce::uint8)100),17);p.processBlock(audio,midi);
+        bool on=false;for(auto event:midi)on|=event.getMessage().isNoteOn()&&event.getMessage().getNoteNumber()==72;
+        if(!on){report+="Live preset initial note";return false;}
+        selectPreset(2);midi.clear();midi.addEvent(juce::MidiMessage::noteOff(2,60),37);p.processBlock(audio,midi);
+        bool off=false,reset=false;for(auto event:midi){const auto m=event.getMessage();off|=m.isNoteOff()&&m.getNoteNumber()==72;reset|=m.isAllSoundOff()&&m.getChannel()==2;}
+        if(!off&&!reset){report+="Live preset release";return false;}
+        apply(initial);undoHistory.clear();redoHistory.clear();timerCallback();return true;
+    }
     bool qualifyMatrixWorkflow(juce::String& report)
     {
         const auto initial=snapshot();
@@ -841,7 +855,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.7",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.2.8",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -1153,10 +1167,10 @@ private:
             const int pc=(high-i)%12;
             g.setColour(juce::Colour((pc==1||pc==3||pc==6||pc==8||pc==10)?0xff101821:0xff0c131a));
             g.fillRect(grid.getX(),y,grid.getWidth(),juce::jmax(1,yy-y));
-            g.setColour(juce::Colour(pc==0?0xff34414d:0xff202c38));g.drawHorizontalLine(y,(float)grid.getX(),(float)grid.getRight());
+            if(keyboardLabels||i%6==0){g.setColour(juce::Colour(pc==0?0xff34414d:0xff202c38));g.drawHorizontalLine(y,(float)grid.getX(),(float)grid.getRight());}
         }
         auto xFor=[&](double age){return grid.getRight()-(int)std::round(age*grid.getWidth()/window);};
-        const int division=keyboardLabels?juce::jmax(4,rollDivision.getSelectedId()):16;
+        const int division=keyboardLabels?juce::jmax(4,rollDivision.getSelectedId()):4;
         const double step=timing.quarterMs*4/division;
         if(step>0)
         {
@@ -1210,9 +1224,11 @@ private:
         g.setColour(juce::Colour(0xff080e14));g.fillRoundedRectangle(stats.toFloat(),3);stats=stats.reduced(3,1);
         const int line=juce::jmax(1,stats.getHeight()/4);
         g.setColour(juce::Colour(0xff69e4e8));g.setFont(14.0f);
-        g.drawFittedText(noteName(trace.lastNote.load()),stats.removeFromTop(line),juce::Justification::centredLeft,1);
+        auto notes=stats.removeFromTop(line);auto note=notes.removeFromLeft(notes.getWidth()*52/100);
+        g.drawFittedText(noteName(trace.lastNote.load()),note,juce::Justification::centredLeft,1);
+        g.setColour(juce::Colour(0xffb7a16e));g.setFont(10.0f);g.drawFittedText("VEL "+juce::String(trace.lastVelocity.load()),notes,juce::Justification::centredRight,1);
         g.setColour(juce::Colour(0xffaebdc9));g.setFont(10.0f);
-        g.drawFittedText("VEL "+juce::String(trace.lastVelocity.load()),stats.removeFromTop(line),juce::Justification::centredLeft,1);
+        g.drawFittedText(tr("DERN. NOTE","LAST NOTE"),stats.removeFromTop(line),juce::Justification::centredLeft,1);
         g.drawFittedText("CH "+juce::String(trace.lastChannel.load()),stats.removeFromTop(line),juce::Justification::centredLeft,1);
         auto meter=stats.reduced(1,2);g.setColour(juce::Colour(0xff34414d));g.fillRoundedRectangle(meter.toFloat(),2);
         g.setColour(juce::Colour(input?0xff32c5d5:0xff48d2a4));g.fillRoundedRectangle(meter.withWidth(meter.getWidth()*juce::jlimit(0,127,trace.lastVelocity.load())/127).toFloat(),2);
@@ -1284,7 +1300,9 @@ private:
         syncSource.setTooltip(tr("Source du tempo","Tempo source"));syncSignature.setTooltip(tr("Signature interne","Internal time signature"));syncGrid.setTooltip(tr("Division du Gate et du Swing","Gate and swing division"));
         tempo.setTooltip(tr("Tempo interne (BPM)","Internal tempo (BPM)"));tap.setTooltip(tr("Taper le tempo interne","Tap internal tempo"));refreshSync();
         rollDivision.setTooltip(tr("Division rythmique de la grille","Grid division"));
+        const int selectedBars=rollBars.getSelectedId();
         for(int b:{1,2,4,8})rollBars.changeItemText(b,juce::String(b)+(displayedFrench?" M":" B"));
+        rollBars.setSelectedId(0,juce::dontSendNotification);rollBars.setSelectedId(selectedBars>0?selectedBars:4,juce::dontSendNotification);
         rollBars.setTooltip(tr("Zoom horizontal : mesures","Horizontal zoom: bars"));
         rollRange.setTooltip(tr("Zoom vertical : notes visibles","Vertical zoom: visible notes"));
         browser.setLanguage(displayedFrench);

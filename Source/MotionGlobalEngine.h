@@ -15,16 +15,41 @@ class MotionGlobalEngine
         int channel=1,input=0,output=0,velocity=1,releaseVelocity=0;
         bool zeroVelocityOff=false;
         Time on=0,off=never,delay=0,serial=0;
+        Voice* inputNext=nullptr;
     };
     std::array<Voice,512> voices{};
-    std::array<Voice*,2048> sounding{};
+    std::array<Voice*,2048> sounding{},inputHead{},inputTail{};
+    std::array<int,512> freeSlots{};int freeCount=512;
     juce::MidiBuffer scratch;
     std::array<bool,16> sustain{};
     Time cursor=0,serial=0,nextDue=never;
     double previousBpm=0;
     bool deadlineDirty=true;
     bool prepared=false,flushOnStart=false;
-    void clearChannel(int ch) noexcept {for(auto& v:voices)if(v.used&&v.channel==ch)v.used=false;for(int n=0;n<128;++n)sounding[(ch-1)*128+n]=nullptr;deadlineDirty=true;}
+    void freeVoice(Voice& v) noexcept
+    {
+        if(!v.used)return;
+        v.used=false;freeSlots[freeCount++]=(int)(&v-voices.data());
+    }
+    Voice* allocateVoice() noexcept {return freeCount>0?&voices[freeSlots[--freeCount]]:nullptr;}
+    void enqueueInput(Voice& v) noexcept
+    {
+        const int key=(v.channel-1)*128+v.input;
+        if(inputTail[key])inputTail[key]->inputNext=&v;else inputHead[key]=&v;
+        inputTail[key]=&v;
+    }
+    Voice* dequeueInput(int key) noexcept
+    {
+        auto* v=inputHead[key];if(!v)return nullptr;
+        inputHead[key]=v->inputNext;if(!inputHead[key])inputTail[key]=nullptr;
+        v->inputNext=nullptr;return v;
+    }
+    void clearChannel(int ch) noexcept
+    {
+        for(auto& v:voices)if(v.used&&v.channel==ch)freeVoice(v);
+        for(int n=0;n<128;++n){const int k=(ch-1)*128+n;sounding[k]=nullptr;inputHead[k]=nullptr;inputTail[k]=nullptr;}
+        deadlineDirty=true;
+    }
     void startVoice(Voice& v,int pos)
     {
         auto& current=sounding[(v.channel-1)*128+v.output];
@@ -32,7 +57,7 @@ class MotionGlobalEngine
         {
             auto& old=*current;
             scratch.addEvent(juce::MidiMessage::noteOff(old.channel,old.output),pos);
-            old.released=true;if(old.inputReleased)old.used=false;
+            old.released=true;if(old.inputReleased)freeVoice(old);
         }
         scratch.addEvent(juce::MidiMessage::noteOn(v.channel,v.output,(juce::uint8)v.velocity),pos);
         v.started=true;current=&v;
@@ -43,7 +68,7 @@ class MotionGlobalEngine
                     juce::MidiMessage::noteOff(v.channel,v.output,(juce::uint8)v.releaseVelocity);
         scratch.addEvent(msg,pos);v.released=true;
         auto& current=sounding[(v.channel-1)*128+v.output];if(current==&v)current=nullptr;
-        if(v.inputReleased)v.used=false;
+        if(v.inputReleased)freeVoice(v);
     }
     void emitDue(Time limit,bool inclusive,Time base)
     {
@@ -66,7 +91,8 @@ class MotionGlobalEngine
         }
     }
 public:
-    MotionGlobalEngine()=default;
+    MotionGlobalEngine() noexcept {for(int i=0;i<512;++i)freeSlots[i]=511-i;}
+    int allocatedVoices() const noexcept {return 512-freeCount;}
     MotionGlobalEngine(const MotionGlobalEngine&)=delete;
     MotionGlobalEngine& operator=(const MotionGlobalEngine&)=delete;
     void prepare(int maxBlock)
@@ -122,8 +148,7 @@ public:
             if(m.isController()&&m.getControllerNumber()==121&&ch>=1&&ch<=16)sustain[ch-1]=false;
             if(m.isNoteOn())
             {
-                Voice* v=nullptr;
-                for(auto& candidate:voices)if(!candidate.used){v=&candidate;break;}
+                Voice* v=allocateVoice();
                 if(!v)
                 {
                     // Fail closed on bounded queue overflow, rather than leave notes stuck.
@@ -131,7 +156,7 @@ public:
                     if(sustain[ch-1]){scratch.addEvent(juce::MidiMessage::controllerEvent(ch,64,0),pos);sustain[ch-1]=false;}
                     scratch.addEvent(juce::MidiMessage::allNotesOff(ch),pos);
                     scratch.addEvent(juce::MidiMessage::allSoundOff(ch),pos);
-                    for(auto& candidate:voices)if(!candidate.used){v=&candidate;break;}
+                    v=allocateVoice();
                     if(!v)continue;
                 }
                 const double q=std::isfinite(phaseQuarter)?phaseQuarter*division/4.0+pos/step:(double)t/step;
@@ -140,7 +165,7 @@ public:
                 *v=Voice{};v->used=true;v->channel=ch;v->input=m.getNoteNumber();
                 v->output=std::clamp(v->input+transpose,0,127);
                 v->velocity=std::clamp((m.getVelocity()*velocity+50)/100,1,127);
-                v->serial=serial++;v->delay=delay;v->on=t+delay;
+                v->serial=serial++;v->delay=delay;v->on=t+delay;enqueueInput(*v);
                 if(gate<100)v->off=v->on+std::max<Time>(1,(Time)std::llround(step*gate/100.0));
                 if(delay==0)
                 {
@@ -151,12 +176,10 @@ public:
             }
             else if(m.isNoteOff())
             {
-                Voice* v=nullptr;
-                for(auto& candidate:voices)
-                    if(candidate.used&&!candidate.inputReleased&&candidate.channel==ch&&candidate.input==m.getNoteNumber()&&(!v||candidate.serial<v->serial))v=&candidate;
+                Voice* v=dequeueInput((ch-1)*128+m.getNoteNumber());
                 if(!v){if(!sounding[(ch-1)*128+m.getNoteNumber()])scratch.addEvent(m,pos);continue;}
                 v->inputReleased=true;
-                if(v->released){v->used=false;continue;}
+                if(v->released){freeVoice(*v);continue;}
                 const Time release=std::max(v->on,t+v->delay);
                 if(release<=v->off)
                 {
