@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(ChordBoundaries LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+enable_testing()
+add_executable(ChordBoundaries ChordBoundaries.cpp)
+target_include_directories(ChordBoundaries PRIVATE ../../Source)
+add_test(NAME ChordBoundaries COMMAND ChordBoundaries)

@@ -1,0 +1,3 @@
+#include "MotionChordEngine.h"
+#include <iostream>
+int main(){int cases=0;for(int root:{0,1,2,3,124,125,126,127})for(int t=0;t<16;++t)for(int inv=0;inv<5;++inv)for(int v=0;v<3;++v){MotionChordEngine e;bool ok=true;std::array<bool,128> live{};auto emit=[&](int ch,int n,int,bool on){if(ch!=16||n<0||n>127){ok=false;return;}if(live[n]==on)ok=false;live[n]=on;};e.noteOn(16,root,100,{true,t,inv,v},emit);if(!ok||e.activeOutputs()!=unsigned(motionBuildChord(root,{true,t,inv,v}).count))return 1;e.panic(16,emit);e.noteOff(16,root,emit);if(!ok||e.activeOutputs())return 2;++cases;}std::cout<<cases<<" boundary cases\n";}
