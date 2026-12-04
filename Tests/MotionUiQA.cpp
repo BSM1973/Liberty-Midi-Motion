@@ -1041,6 +1041,16 @@ int main(int argc,char** argv)
         {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 177;stream.flush();}
         if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 178;
     }
+    {auto a=captureProcessor.arpSettings();a.enabled=false;captureProcessor.setArp(a);auto s=captureProcessor.seqSettings();s.enabled=false;captureProcessor.setSeq(s);}
+    for(int mode=0;mode<2;++mode)for(int i=0;i<6;++i)for(bool fr:{true,false})
+    {
+        captureProcessor.setChord({true,14,1,1,mode?1:0,2,false});juce::String report;
+        if(!editor.qualifyChord(widths[i],heights[i],fr,report,scales[i])){std::cerr<<"Chord geometry: "<<report.toStdString();return 301;}
+        auto image=editor.createComponentSnapshot(editor.getLocalBounds());if(!motionHasVisibleContent(image))return 302;
+        auto file=dir.getChildFile(juce::String(labels[i])+"-"+(fr?"fr":"en")+(mode?"-chord-progression.png":"-chord-library.png"));
+        {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 303;stream.flush();}
+        if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 304;
+    }
     std::cout<<"Native child geometry checks and PNG captures: "<<total<<"; plus 12 matrix and 4 context-menu item-render images\n";
     return total==24?0:6;
 }

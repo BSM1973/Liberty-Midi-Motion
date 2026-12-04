@@ -1,0 +1,2 @@
+# Native chord UI candidate
+Interactive 16 chord buttons, named voicing options, labeled controls, four progression previews, chromatic pitch strip and 24 capture cases per OS. No audio engine changes. Native visual qualification pending.
