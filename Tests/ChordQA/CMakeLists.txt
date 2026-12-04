@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(ChordPedal LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+enable_testing()
+add_executable(ChordPedal ChordPedal.cpp)
+target_include_directories(ChordPedal PRIVATE ../../Source)
+add_test(NAME ChordPedal COMMAND ChordPedal)

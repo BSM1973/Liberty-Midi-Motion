@@ -1,0 +1,3 @@
+#include "MotionChordEngine.h"
+#include <iostream>
+int main(){int cases=0;for(int ch=1;ch<=16;++ch)for(int t=0;t<16;++t)for(int inv=0;inv<5;++inv){MotionChordEngine e;std::array<bool,2048> live{};bool ok=true;auto emit=[&](int c,int n,int,bool on){int id=(c-1)*128+n;if(live[id]==on)ok=false;live[id]=on;};e.pedal(ch,true,emit);for(int root=48;root<72;++root)e.noteOn(ch,root,100,{true,t,inv,0},emit);for(int root=48;root<72;++root)e.noteOff(ch,root,emit);if(!ok||!e.activeOutputs())return 1;e.noteOn(ch,60,90,{true,0,0,0},emit);e.pedal(ch,false,emit);if(!ok||e.activeOutputs()!=unsigned(motionBuildChord(60,{true,t,inv,0}).count))return 2;e.noteOff(ch,60,emit);if(!ok||e.activeOutputs())return 3;++cases;}std::cout<<cases<<" dense pedal cases\n";}
