@@ -1,0 +1,2 @@
+# Factory chord presets candidate
+24 factory settings selectable in native chord UI, with undo snapshot and project state roundtrip qualification. Existing saved user presets retain their existing fields. Independent of player candidate.
