@@ -1282,7 +1282,7 @@ private:
     juce::Rectangle<int> chordLeft(juce::Rectangle<int> body)const{return body.reduced(8).removeFromLeft(body.reduced(8).getWidth()*43/100);}
     void layoutChord(juce::Rectangle<int> body)
     {
-        auto left=chordLeft(body).reduced(6);auto head=left.removeFromTop(20);head.removeFromLeft(head.getWidth()*43/100);chordPreset.setBounds(head.reduced(1));auto row=left.removeFromTop(36);chordOn.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2));chordType.setBounds(row.reduced(2));
+        auto left=chordLeft(body).reduced(6);auto presetHead=left.removeFromTop(20);presetHead.removeFromLeft(presetHead.getWidth()*43/100);chordPreset.setBounds(presetHead.reduced(1));auto row=left.removeFromTop(36);chordOn.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2));chordType.setBounds(row.reduced(2));
         left.removeFromTop(15);auto voice=left.removeFromTop(30);chordInv.setBounds(voice.removeFromLeft(voice.getWidth()/2).reduced(2));chordVoice.setBounds(voice.reduced(2));
         left.removeFromTop(20);
         for(int y=0;y<4;++y){auto line=left.removeFromTop(left.getHeight()/(4-y));for(int x=0;x<4;++x)chordCards[y*4+x].setBounds(line.removeFromLeft(line.getWidth()/(4-x)).reduced(2));}
