@@ -1,0 +1,3 @@
+#include "MotionChordEngine.h"
+#include <iostream>
+int main(){int cases=0;for(int ch=1;ch<=16;++ch)for(int pr=1;pr<=8;++pr)for(int key=0;key<12;++key)for(bool minor:{false,true}){MotionChordEngine e;std::array<bool,128> live{};bool ok=true;auto emit=[&](int c,int n,int,bool on){if(c!=ch||live[n]==on)ok=false;live[n]=on;};MotionChordSettings s{true,0,0,0,pr,key,minor};for(int n=48;n<52;++n)e.noteOn(ch,n,100,s,emit);e.pedal(ch,true,emit);for(int n=48;n<52;++n)e.noteOff(ch,n,emit);if(!ok||!e.activeOutputs())return 1;e.pedal(ch,false,emit);if(!ok||e.activeOutputs())return 2;++cases;}std::cout<<cases<<" progression pedal cases\n";}
