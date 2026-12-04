@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(ChordProgression LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+enable_testing()
+add_executable(ChordProgression ChordProgression.cpp)
+target_include_directories(ChordProgression PRIVATE ../../Source)
+add_test(NAME ChordProgression COMMAND ChordProgression)
