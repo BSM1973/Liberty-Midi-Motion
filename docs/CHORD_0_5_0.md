@@ -1,0 +1,2 @@
+# CHORD ENGINE foundation
+Sixteen chord types, bounded voicing generation, three voicing modes, inversions, 16 channels and reference-counted overlapping notes. Foundation compiled and tested independently through production CTest. Not yet connected to plugin MIDI processing, UI, presets or sustain; default plugin behavior unchanged. Out-of-range pitches omitted. Repeated same root shares original voicing until released. Tests pending.
