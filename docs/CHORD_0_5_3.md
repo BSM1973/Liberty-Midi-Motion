@@ -1,0 +1,2 @@
+# Progression integration candidate
+Eight four-degree patterns, twelve tonics, major/natural minor, four consecutive chromatic trigger keys (MIDI note modulo 4), inversion and voicing. Settings extend existing packed word; older states default to progression OFF. Not an automatic timed progression player. 2304 voicing cases per platform. UI is initial, physical DAW qualification pending.

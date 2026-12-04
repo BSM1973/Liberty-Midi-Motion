@@ -1231,7 +1231,7 @@ private:
     }
     void updateRollVisibility()
     {
-        const bool chordShow=active==3&&!browser.isVisible();chordOn.setVisible(chordShow);chordType.setVisible(chordShow);chordInv.setVisible(chordShow);chordVoice.setVisible(chordShow);
+        const bool chordShow=active==3&&!browser.isVisible();chordOn.setVisible(chordShow);chordType.setVisible(chordShow);chordInv.setVisible(chordShow);chordVoice.setVisible(chordShow);chordProgression.setVisible(chordShow);chordTonic.setVisible(chordShow);chordMode.setVisible(chordShow);
         const bool seqShow=active==2&&!browser.isVisible();seqOn.setVisible(seqShow);for(auto& b:seqRates)b.setVisible(seqShow);for(auto& b:seqDirections)b.setVisible(seqShow);for(auto& b:seqLengths)b.setVisible(seqShow);for(auto& knob:seqFeelKnobs)knob.setVisible(seqShow);seqPrev.setVisible(seqShow);seqNext.setVisible(seqShow);seqReset.setVisible(seqShow);seqName.setVisible(seqShow);for(auto& b:seqSlots)b.setVisible(seqShow);for(auto& b:seqTools)b.setVisible(seqShow);seqRandomAmount.setVisible(seqShow);const int seqLength=p.seqSettings().length;for(int row=0;row<6;++row)for(int i=0;i<16;++i)seqCells[row][i].setVisible(seqShow&&i<seqLength);
         const bool arpShow=active==1&&!browser.isVisible();
         arpOn.setVisible(arpShow);for(auto& knob:arpDynamics)knob.setVisible(arpShow);
@@ -1260,25 +1260,27 @@ private:
         const char* names[]={"Maj","Min","Dim","Aug","Sus2","Sus4","7","Maj7","Min7","m7b5","Dim7","6","Min6","9","Maj9","Min9"};
         for(int i=0;i<16;++i)chordType.addItem(names[i],i+1);for(int i=0;i<5;++i)chordInv.addItem(juce::String(i),i+1);
         for(int i=0;i<3;++i)chordVoice.addItem(juce::String(i+1),i+1);
-        for(auto* c:{&chordType,&chordInv,&chordVoice}){c->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff202c38));c->setColour(juce::ComboBox::textColourId,juce::Colour(0xffeffcfd));addChildComponent(*c);}
+        chordProgression.addItem("OFF",1);const char* progressions[]={"I V vi IV","I vi IV V","ii V I I","I IV V I","vi IV I V","I IV vi V","I ii IV V","vi ii V I"};for(int i=0;i<8;++i)chordProgression.addItem(progressions[i],i+2);const char* tonics[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};for(int i=0;i<12;++i)chordTonic.addItem(tonics[i],i+1);chordMode.addItem("MAJ",1);chordMode.addItem("MIN",2);
+        for(auto* c:{&chordType,&chordInv,&chordVoice,&chordProgression,&chordTonic,&chordMode}){c->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff202c38));c->setColour(juce::ComboBox::textColourId,juce::Colour(0xffeffcfd));addChildComponent(*c);}
         chordOn.onClick=[this]{remember();auto c=p.chordSettings();c.enabled=!c.enabled;p.setChord(c);if(c.enabled){auto a=p.arpSettings();a.enabled=false;p.setArp(a);auto s=p.seqSettings();s.enabled=false;p.setSeq(s);}refreshChord();refreshArp();refreshSeq();repaint();};
-        auto change=[this]{remember();auto c=p.chordSettings();c.type=chordType.getSelectedId()-1;c.inversion=chordInv.getSelectedId()-1;c.voicing=chordVoice.getSelectedId()-1;p.setChord(c);refreshChord();repaint();};
-        chordType.onChange=change;chordInv.onChange=change;chordVoice.onChange=change;refreshChord();
+        auto change=[this]{remember();auto c=p.chordSettings();c.type=chordType.getSelectedId()-1;c.inversion=chordInv.getSelectedId()-1;c.voicing=chordVoice.getSelectedId()-1;c.progression=chordProgression.getSelectedId()-1;c.tonic=chordTonic.getSelectedId()-1;c.minor=chordMode.getSelectedId()==2;p.setChord(c);refreshChord();repaint();};
+        chordType.onChange=change;chordInv.onChange=change;chordVoice.onChange=change;chordProgression.onChange=change;chordTonic.onChange=change;chordMode.onChange=change;refreshChord();
     }
     void refreshChord()
     {
         const auto c=p.chordSettings();chordOn.setButtonText(c.enabled?tr("ACTIF","ON"):tr("INACTIF","OFF"));chordOn.setToggleState(c.enabled,juce::dontSendNotification);
-        chordType.setSelectedId(c.type+1,juce::dontSendNotification);chordInv.setSelectedId(c.inversion+1,juce::dontSendNotification);chordVoice.setSelectedId(c.voicing+1,juce::dontSendNotification);
+        chordType.setSelectedId(c.type+1,juce::dontSendNotification);chordInv.setSelectedId(c.inversion+1,juce::dontSendNotification);chordVoice.setSelectedId(c.voicing+1,juce::dontSendNotification);chordProgression.setSelectedId(c.progression+1,juce::dontSendNotification);chordTonic.setSelectedId(c.tonic+1,juce::dontSendNotification);chordMode.setSelectedId(c.minor?2:1,juce::dontSendNotification);chordType.setEnabled(c.progression==0);chordTonic.setEnabled(c.progression!=0);chordMode.setEnabled(c.progression!=0);
     }
     void layoutChord(juce::Rectangle<int> body)
     {
         auto row=body.reduced(12).removeFromTop(70);row.removeFromTop(22);chordOn.setBounds(row.removeFromLeft(row.getWidth()/4).reduced(3));chordType.setBounds(row.removeFromLeft(row.getWidth()/3).reduced(3));chordInv.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(3));chordVoice.setBounds(row.reduced(3));
+        auto second=body.reduced(12);second.removeFromTop(88);second=second.removeFromTop(32);chordProgression.setBounds(second.removeFromLeft(second.getWidth()/2).reduced(3));chordTonic.setBounds(second.removeFromLeft(second.getWidth()/2).reduced(3));chordMode.setBounds(second.reduced(3));
     }
     void drawChord(juce::Graphics& g,juce::Rectangle<int> body)
     {
-        panel(g,body);auto r=body.reduced(12);homeTitle(g,r.removeFromTop(22),tr("MOTEUR D\'ACCORDS","CHORD ENGINE"));r.removeFromTop(56);const auto c=p.chordSettings();auto notes=motionBuildChord(60,c);
+        panel(g,body);auto r=body.reduced(12);homeTitle(g,r.removeFromTop(22),tr("MOTEUR D\'ACCORDS","CHORD ENGINE"));r.removeFromTop(106);const auto c=p.chordSettings();auto notes=motionBuildChord(60,c);
         g.setColour(juce::Colour(0xffaebdc9));g.setFont(14);g.drawFittedText(tr("ACCORD | RENVERSEMENT | VOICING","CHORD | INVERSION | VOICING"),r.removeFromTop(22),juce::Justification::centred,1);
-        g.drawFittedText(tr("APERCU SUR DO4","PREVIEW ON C4"),r.removeFromTop(24),juce::Justification::centred,1);auto keys=r.removeFromTop(std::min(70,r.getHeight())).reduced(4);
+        g.drawFittedText(tr(u8"APER\u00c7U SUR DO4","PREVIEW ON C4"),r.removeFromTop(24),juce::Justification::centred,1);auto keys=r.removeFromTop(std::min(70,r.getHeight())).reduced(4);
         for(int i=0;i<notes.count;++i){auto cell=keys.removeFromLeft(keys.getWidth()/(notes.count-i)).reduced(3);g.setColour(juce::Colour(0xff14545e));g.fillRoundedRectangle(cell.toFloat(),5);g.setColour(juce::Colour(0xffeffcfd));g.drawFittedText(juce::String(notes.notes[i]),cell,juce::Justification::centred,1);}
     }
     void initSeq()
@@ -2179,7 +2181,7 @@ private:
     int inputHold=0,outputHold=0;
     std::array<juce::Slider,4> macros,globalKnobs,centralMacros;
     std::array<juce::TextButton,4> mapButtons;
-    juce::TextButton chordOn;juce::ComboBox chordType,chordInv,chordVoice;
+    juce::TextButton chordOn;juce::ComboBox chordType,chordInv,chordVoice,chordProgression,chordTonic,chordMode;
     juce::TextButton seqOn;std::array<juce::TextButton,16> seqSlots;juce::TextButton seqPrev,seqNext,seqReset;juce::TextEditor seqName;int seqNameSlot=-1;std::array<juce::TextButton,8> seqTools;juce::Slider seqRandomAmount;bool seqRandomDragging=false,seqClipboardValid=false;MotionSeqSettings seqClipboard;std::uint32_t seqRandomSeed=0xa7c419d3u;std::array<juce::TextButton,4> seqRates,seqDirections,seqLengths;std::array<std::array<MotionSeqCell,16>,6> seqCells;std::array<juce::Slider,4> seqFeelKnobs;bool seqFeelDragging=false;
     juce::TextButton arpOn;std::array<juce::TextButton,12> arpRates;std::array<juce::TextButton,8> arpOctaves;std::array<MotionArpModeButton,9> arpModes;std::array<juce::TextButton,3> arpFlags;std::array<juce::Slider,6> arpDynamics;std::array<juce::TextButton,16> arpSlots;std::array<juce::TextButton,4> arpLengths;std::array<MotionArpStepButton,32> arpSteps;juce::TextButton arpEditClose,arpEditAccent,arpEditMenu;juce::TextEditor arpName;std::array<juce::Slider,3> arpStepSliders;bool arpEditOpen=false,arpStepDragging=false;int arpEditStep=0,arpNameSlot=-1;bool arpDragging=false;
     juce::TextButton matrixClose;juce::ComboBox matrixSource;

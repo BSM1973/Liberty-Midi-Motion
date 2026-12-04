@@ -7,9 +7,10 @@ struct MotionChordSettings
 {
     bool enabled=false;
     int type=0,inversion=0,voicing=0;
-    void sanitize() noexcept {type=std::clamp(type,0,15);inversion=std::clamp(inversion,0,4);voicing=std::clamp(voicing,0,2);}
-    unsigned pack() const noexcept {return (enabled?1u:0u)|(unsigned(type)<<1)|(unsigned(inversion)<<5)|(unsigned(voicing)<<8);}
-    static MotionChordSettings decode(unsigned x) noexcept {MotionChordSettings s{bool(x&1),int((x>>1)&15),int((x>>5)&7),int((x>>8)&3)};s.sanitize();return s;}
+    int progression=0,tonic=0;bool minor=false;
+    void sanitize() noexcept {type=std::clamp(type,0,15);inversion=std::clamp(inversion,0,4);voicing=std::clamp(voicing,0,2);progression=std::clamp(progression,0,8);tonic=std::clamp(tonic,0,11);}
+    unsigned pack() const noexcept {return (enabled?1u:0u)|(unsigned(type)<<1)|(unsigned(inversion)<<5)|(unsigned(voicing)<<8)|(unsigned(progression)<<10)|(unsigned(tonic)<<14)|(minor?1u<<18:0u);}
+    static MotionChordSettings decode(unsigned x) noexcept {MotionChordSettings s{bool(x&1),int((x>>1)&15),int((x>>5)&7),int((x>>8)&3)};s.progression=int((x>>10)&15);s.tonic=int((x>>14)&15);s.minor=(x&(1u<<18))!=0;s.sanitize();return s;}
 };
 struct MotionChordShape {std::array<int,5> intervals;int count;};
 inline constexpr std::array<MotionChordShape,16> motionChordLibrary{{
@@ -18,10 +19,22 @@ inline constexpr std::array<MotionChordShape,16> motionChordLibrary{{
     {{{0,3,7,10,0}},4}, {{{0,3,6,10,0}},4}, {{{0,3,6,9,0}},4}, {{{0,4,7,9,0}},4},
     {{{0,3,7,9,0}},4}, {{{0,4,7,10,14}},5}, {{{0,4,7,11,14}},5}, {{{0,3,7,10,14}},5}
 }};
+inline constexpr int motionProgressionDegrees[8][4]={{0,4,5,3},{0,5,3,4},{1,4,0,0},{0,3,4,0},{5,3,0,4},{0,3,5,4},{0,1,3,4},{5,1,4,0}};
 struct MotionChordNotes {std::array<int,5> notes{};int count=0;};
 inline MotionChordNotes motionBuildChord(int root,MotionChordSettings s) noexcept
 {
-    s.sanitize();root=std::clamp(root,0,127);const auto& shape=motionChordLibrary[s.type];
+    s.sanitize();root=std::clamp(root,0,127);
+    // In progression mode four consecutive keys select the four harmonic degrees.
+    // C/D/E/F are not required: any four consecutive chromatic keys form a group.
+    // Each group repeats the four degrees, with octave selected by the trigger key.
+    if(s.progression){
+        constexpr int major[]{0,2,4,5,7,9,11},minor[]{0,2,3,5,7,8,10};
+        constexpr int mt[]{0,1,1,0,0,1,2},nt[]{1,2,0,1,1,0,0};
+        const int d=motionProgressionDegrees[s.progression-1][root%4];
+        root=(root/12)*12+s.tonic+(s.minor?minor[d]:major[d]);
+        s.type=s.minor?nt[d]:mt[d];
+    }
+    const auto& shape=motionChordLibrary[s.type];
     auto pitches=shape.intervals;const int n=shape.count;
     for(int i=0;i<std::min(s.inversion,n-1);++i){int lowest=pitches[0];std::rotate(pitches.begin(),pitches.begin()+1,pitches.begin()+n);while(lowest<=pitches[n-2])lowest+=12;pitches[n-1]=lowest;}
     if(s.voicing==1&&n>=3)pitches[n-2]-=12;
