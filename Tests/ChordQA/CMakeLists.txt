@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(ProgressionOverlapQA LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+enable_testing()
+add_executable(ProgressionOverlapQA ProgressionOverlapQA.cpp)
+target_include_directories(ProgressionOverlapQA PRIVATE ../../Source)
+add_test(NAME ProgressionOverlapQA COMMAND ProgressionOverlapQA)
