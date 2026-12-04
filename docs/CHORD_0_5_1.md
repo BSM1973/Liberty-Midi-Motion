@@ -1,0 +1,2 @@
+# Chord sustain foundation
+Retain released chord ownership under per-channel CC64, preserve shared output references, handle rearticulation of retained root without duplicate notes, clear pedal state during panic. 768 scenarios per platform. Still a standalone engine; no plugin routing or UI yet.

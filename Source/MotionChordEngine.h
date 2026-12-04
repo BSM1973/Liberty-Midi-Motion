@@ -35,14 +35,21 @@ inline MotionChordNotes motionBuildChord(int root,MotionChordSettings s) noexcep
 // Repeated note-on of the same key shares its original mapping until all releases arrive.
 class MotionChordEngine
 {
-    struct Key {MotionChordNotes chord;unsigned count=0;};
+    struct Key {MotionChordNotes chord;unsigned count=0;bool retained=false;};
     std::array<Key,2048> held{};
     std::array<unsigned,2048> refs{};
+    std::array<bool,16> sustain{};
+    template<class Emit> void releaseKey(int ch,Key& k,Emit emit)
+    {
+        for(int i=0;i<k.chord.count;++i){int n=k.chord.notes[i];auto& r=refs[(ch-1)*128+n];if(r&&--r==0)emit(ch,n,0,false);}
+        k=Key{};
+    }
 public:
     template<class Emit> void noteOn(int ch,int root,int velocity,MotionChordSettings s,Emit emit)
     {
         if(ch<1||ch>16||root<0||root>127)return;
         auto& k=held[(ch-1)*128+root];if(k.count==65535)return;
+        if(k.count==0&&k.retained){k.retained=false;k.count=1;return;}
         if(k.count++==0){if(s.enabled)k.chord=motionBuildChord(root,s);else {k.chord={};k.chord.notes[0]=root;k.chord.count=1;}
         for(int i=0;i<k.chord.count;++i){int n=k.chord.notes[i];if(refs[(ch-1)*128+n]++==0)emit(ch,n,std::clamp(velocity,1,127),true);}}
     }
@@ -50,12 +57,16 @@ public:
     {
         if(ch<1||ch>16||root<0||root>127)return;auto& k=held[(ch-1)*128+root];
         if(!k.count||--k.count)return;
-        for(int i=0;i<k.chord.count;++i){int n=k.chord.notes[i];auto& r=refs[(ch-1)*128+n];if(r&&--r==0)emit(ch,n,0,false);}
-        k=Key{};
+        if(sustain[ch-1]){k.retained=true;return;}
+        releaseKey(ch,k,emit);
+    }
+    template<class Emit> void pedal(int ch,bool down,Emit emit)
+    {
+        if(ch<1||ch>16)return;sustain[ch-1]=down;if(!down)for(int n=0;n<128;++n){auto& k=held[(ch-1)*128+n];if(k.retained&&!k.count)releaseKey(ch,k,emit);}
     }
     template<class Emit> void panic(int ch,Emit emit)
     {
-        for(int c=1;c<=16;++c)if(ch==0||ch==c)for(int n=0;n<128;++n){int id=(c-1)*128+n;if(refs[id])emit(c,n,0,false);refs[id]=0;held[id]=Key{};}
+        for(int c=1;c<=16;++c)if(ch==0||ch==c){sustain[c-1]=false;for(int n=0;n<128;++n){int id=(c-1)*128+n;if(refs[id])emit(c,n,0,false);refs[id]=0;held[id]=Key{};}}
     }
     unsigned activeOutputs() const noexcept {unsigned n=0;for(auto r:refs)n+=r!=0;return n;}
 };
