@@ -1,0 +1,18 @@
+name: QA ChordMidiExport
+on:
+  push:
+    branches: [qa/v0517-midi-export]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S Tests/ChordNextChordMidiExport -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release
+      - run: ctest --test-dir build -C Release --verbose
