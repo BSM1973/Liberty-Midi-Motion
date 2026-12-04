@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(ChordOverlap LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+enable_testing()
+add_executable(ChordOverlap ChordOverlap.cpp)
+target_include_directories(ChordOverlap PRIVATE ../../Source)
+add_test(NAME ChordOverlap COMMAND ChordOverlap)
