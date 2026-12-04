@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(ChordPresetBankQA LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+enable_testing()
+add_executable(ChordPresetBankQA ChordPresetBankQA.cpp)
+target_include_directories(ChordPresetBankQA PRIVATE ../../Source)
+add_test(NAME ChordPresetBankQA COMMAND ChordPresetBankQA)
