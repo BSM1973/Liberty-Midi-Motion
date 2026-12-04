@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(HumanizeQA LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+enable_testing()
+add_executable(HumanizeQA main.cpp)
+target_include_directories(HumanizeQA PRIVATE ../../Source)
+add_test(NAME HumanizeQA COMMAND HumanizeQA)
