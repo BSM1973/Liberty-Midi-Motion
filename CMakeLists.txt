@@ -166,3 +166,7 @@ add_subdirectory(Tests/ChordNextVoiceLeading)
 add_subdirectory(Tests/ChordNextChordAutomation)
 add_subdirectory(Tests/ChordNextChordCapture)
 add_subdirectory(Tests/ChordNextChordTimingConsolidation)
+
+add_subdirectory(Tests/ChordNextChordMidiExport)
+add_subdirectory(Tests/ChordNextChordScheduler)
+add_subdirectory(Tests/ChordNextLearn)

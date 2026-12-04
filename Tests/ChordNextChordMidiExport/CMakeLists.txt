@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(ChordMidiExportQA LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+enable_testing()
+add_executable(ChordMidiExportQA main.cpp)
+target_include_directories(ChordMidiExportQA PRIVATE ../../Source)
+add_test(NAME ChordMidiExportQA COMMAND ChordMidiExportQA)
