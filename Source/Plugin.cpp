@@ -7,6 +7,7 @@
 #include "MotionArpEngine.h"
 #include "MotionSeqEngine.h"
 #include "MotionChordMidi.h"
+#include "MotionChordPresets.h"
 #include "MotionProgressionPlayer.h"
 #include <vector>
 #include <array>
@@ -1186,7 +1187,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.20",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.22",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -1242,7 +1243,7 @@ private:
     }
     void updateRollVisibility()
     {
-        const bool chordShow=active==3&&!browser.isVisible();for(auto& b:chordCards)b.setVisible(chordShow);chordOn.setVisible(chordShow);chordRoute.setVisible(chordShow);chordPlay.setVisible(chordShow);chordDuration.setVisible(chordShow);chordType.setVisible(chordShow);chordInv.setVisible(chordShow);chordVoice.setVisible(chordShow);chordProgression.setVisible(chordShow);chordTonic.setVisible(chordShow);chordMode.setVisible(chordShow);
+        const bool chordShow=active==3&&!browser.isVisible();for(auto& b:chordCards)b.setVisible(chordShow);chordOn.setVisible(chordShow);chordPreset.setVisible(chordShow);chordRoute.setVisible(chordShow);chordPlay.setVisible(chordShow);chordDuration.setVisible(chordShow);chordType.setVisible(chordShow);chordInv.setVisible(chordShow);chordVoice.setVisible(chordShow);chordProgression.setVisible(chordShow);chordTonic.setVisible(chordShow);chordMode.setVisible(chordShow);
         const bool seqShow=active==2&&!browser.isVisible();seqOn.setVisible(seqShow);for(auto& b:seqRates)b.setVisible(seqShow);for(auto& b:seqDirections)b.setVisible(seqShow);for(auto& b:seqLengths)b.setVisible(seqShow);for(auto& knob:seqFeelKnobs)knob.setVisible(seqShow);seqPrev.setVisible(seqShow);seqNext.setVisible(seqShow);seqReset.setVisible(seqShow);seqName.setVisible(seqShow);for(auto& b:seqSlots)b.setVisible(seqShow);for(auto& b:seqTools)b.setVisible(seqShow);seqRandomAmount.setVisible(seqShow);const int seqLength=p.seqSettings().length;for(int row=0;row<6;++row)for(int i=0;i<16;++i)seqCells[row][i].setVisible(seqShow&&i<seqLength);
         const bool arpShow=active==1&&!browser.isVisible();
         arpOn.setVisible(arpShow);for(auto& knob:arpDynamics)knob.setVisible(arpShow);
@@ -1267,26 +1268,27 @@ private:
     }
     void initChord()
     {
-        chordOn.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff202c38));chordOn.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff14545e));addChildComponent(chordOn);chordRoute.addItem(tr("DIRECT","DIRECT"),1);chordRoute.addItem("CHORD > ARP",2);chordRoute.addItem("SEQ > CHORD",3);addChildComponent(chordRoute);chordRoute.onChange=[this]{remember();auto c=p.chordSettings();c.route=chordRoute.getSelectedId()-1;p.setChord(c);if(c.enabled){auto a=p.arpSettings();a.enabled=c.route==1;p.setArp(a);auto v=p.seqSettings();v.enabled=c.route==2;p.setSeq(v);}refreshChord();refreshArp();refreshSeq();};chordPlay.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff14545e));addChildComponent(chordPlay);for(int i=0;i<4;++i)chordDuration.addItem(juce::String(1<<i)+" Q",i+1);addChildComponent(chordDuration);
+        chordOn.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff202c38));chordOn.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff14545e));addChildComponent(chordOn);chordPreset.addItem(tr("PRÉRÉGLAGES","PRESETS"),1);for(int i=0;i<int(motionChordPresets.size());++i)chordPreset.addItem(motionChordPresets[i].name,i+2);addChildComponent(chordPreset);chordRoute.addItem(tr("DIRECT","DIRECT"),1);chordRoute.addItem("CHORD > ARP",2);chordRoute.addItem("SEQ > CHORD",3);addChildComponent(chordRoute);chordRoute.onChange=[this]{remember();auto c=p.chordSettings();c.route=chordRoute.getSelectedId()-1;p.setChord(c);if(c.enabled){auto a=p.arpSettings();a.enabled=c.route==1;p.setArp(a);auto v=p.seqSettings();v.enabled=c.route==2;p.setSeq(v);}refreshChord();refreshArp();refreshSeq();};chordPlay.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff14545e));addChildComponent(chordPlay);for(int i=0;i<4;++i)chordDuration.addItem(juce::String(1<<i)+" Q",i+1);addChildComponent(chordDuration);
         chordPlay.onClick=[this]{remember();auto c=p.chordSettings();c.autoPlay=!c.autoPlay;p.setChord(c);refreshChord();repaint();};chordDuration.onChange=[this]{remember();auto c=p.chordSettings();c.duration=chordDuration.getSelectedId()-1;p.setChord(c);refreshChord();};
         const char* names[]={"Maj","Min","Dim","Aug","Sus2","Sus4","7","Maj7","Min7","m7b5","Dim7","6","Min6","9","Maj9","Min9"};
         for(int i=0;i<16;++i){chordType.addItem(names[i],i+1);auto& b=chordCards[i];b.setButtonText(names[i]);b.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff202c38));b.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff14545e));b.onClick=[this,i]{remember();auto c=p.chordSettings();c.type=i;c.progression=0;p.setChord(c);refreshChord();repaint();};addChildComponent(b);}for(int i=0;i<5;++i)chordInv.addItem(juce::String(i),i+1);
         chordVoice.addItem("Close",1);chordVoice.addItem("Drop 2",2);chordVoice.addItem("Spread",3);chordVoice.addItem("Drop 3",4);chordVoice.addItem("Wide",5);chordVoice.addItem("Low Bass",6);
         chordProgression.addItem("OFF",1);const char* progressions[]={"I V vi IV","I vi IV V","ii V I I","I IV V I","vi IV I V","I IV vi V","I ii IV V","vi ii V I"};for(int i=0;i<8;++i)chordProgression.addItem(progressions[i],i+2);const char* tonics[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};for(int i=0;i<12;++i)chordTonic.addItem(tonics[i],i+1);chordMode.addItem("MAJ",1);chordMode.addItem("MIN",2);
         for(auto* c:{&chordType,&chordInv,&chordVoice,&chordProgression,&chordTonic,&chordMode}){c->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff202c38));c->setColour(juce::ComboBox::textColourId,juce::Colour(0xffeffcfd));addChildComponent(*c);}
+        chordPreset.onChange=[this]{int i=chordPreset.getSelectedId()-2;if(i<0||i>=int(motionChordPresets.size()))return;remember();p.setChord(motionChordPresets[i].settings);auto a=p.arpSettings();a.enabled=false;p.setArp(a);auto s=p.seqSettings();s.enabled=false;p.setSeq(s);refreshChord();refreshArp();refreshSeq();repaint();};
         chordOn.onClick=[this]{remember();auto c=p.chordSettings();c.enabled=!c.enabled;p.setChord(c);if(c.enabled){auto a=p.arpSettings();a.enabled=c.route==1;p.setArp(a);auto s=p.seqSettings();s.enabled=c.route==2;p.setSeq(s);}refreshChord();refreshArp();refreshSeq();repaint();};
         auto change=[this]{remember();auto c=p.chordSettings();c.type=chordType.getSelectedId()-1;c.inversion=chordInv.getSelectedId()-1;c.voicing=chordVoice.getSelectedId()-1;c.progression=chordProgression.getSelectedId()-1;c.tonic=chordTonic.getSelectedId()-1;c.minor=chordMode.getSelectedId()==2;p.setChord(c);refreshChord();repaint();};
         chordType.onChange=change;chordInv.onChange=change;chordVoice.onChange=change;chordProgression.onChange=change;chordTonic.onChange=change;chordMode.onChange=change;refreshChord();
     }
     void refreshChord()
     {
-        const auto c=p.chordSettings();chordRoute.setSelectedId(c.route+1,juce::dontSendNotification);chordPlay.setButtonText(c.autoPlay?"AUTO":"MANUEL");chordPlay.setToggleState(c.autoPlay,juce::dontSendNotification);chordPlay.setEnabled(c.progression!=0&&c.route==0);chordDuration.setSelectedId(c.duration+1,juce::dontSendNotification);chordDuration.setEnabled(c.progression!=0&&c.autoPlay&&c.route==0);chordOn.setButtonText(c.enabled?tr("ACTIF","ON"):tr("INACTIF","OFF"));chordOn.setToggleState(c.enabled,juce::dontSendNotification);
+        const auto c=p.chordSettings();int presetId=1;for(int i=0;i<int(motionChordPresets.size());++i)if(c.pack()==motionChordPresets[i].settings.pack()){presetId=i+2;break;}chordPreset.setSelectedId(presetId,juce::dontSendNotification);chordRoute.setSelectedId(c.route+1,juce::dontSendNotification);chordPlay.setButtonText(c.autoPlay?"AUTO":"MANUEL");chordPlay.setToggleState(c.autoPlay,juce::dontSendNotification);chordPlay.setEnabled(c.progression!=0&&c.route==0);chordDuration.setSelectedId(c.duration+1,juce::dontSendNotification);chordDuration.setEnabled(c.progression!=0&&c.autoPlay&&c.route==0);chordOn.setButtonText(c.enabled?tr("ACTIF","ON"):tr("INACTIF","OFF"));chordOn.setToggleState(c.enabled,juce::dontSendNotification);
         chordType.setSelectedId(c.type+1,juce::dontSendNotification);chordInv.setSelectedId(c.inversion+1,juce::dontSendNotification);chordVoice.setSelectedId(c.voicing+1,juce::dontSendNotification);chordProgression.setSelectedId(c.progression+1,juce::dontSendNotification);chordTonic.setSelectedId(c.tonic+1,juce::dontSendNotification);chordMode.setSelectedId(c.minor?2:1,juce::dontSendNotification);for(int i=0;i<16;++i)chordCards[i].setToggleState(c.progression==0&&c.type==i,juce::dontSendNotification);chordType.setEnabled(c.progression==0);chordTonic.setEnabled(c.progression!=0);chordMode.setEnabled(c.progression!=0);
     }
     juce::Rectangle<int> chordLeft(juce::Rectangle<int> body)const{return body.reduced(8).removeFromLeft(body.reduced(8).getWidth()*43/100);}
     void layoutChord(juce::Rectangle<int> body)
     {
-        auto left=chordLeft(body).reduced(6);auto routeHead=left.removeFromTop(20);routeHead.removeFromLeft(routeHead.getWidth()*43/100);chordRoute.setBounds(routeHead.reduced(1));auto row=left.removeFromTop(36);chordOn.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2));chordType.setBounds(row.reduced(2));
+        auto left=chordLeft(body).reduced(6);auto routeHead=left.removeFromTop(20);routeHead.removeFromLeft(routeHead.getWidth()*43/100);chordPreset.setBounds(routeHead.reduced(1));auto row=left.removeFromTop(36);chordOn.setBounds(row.removeFromLeft(row.getWidth()/3).reduced(2));chordType.setBounds(row.removeFromLeft(row.getWidth()/2).reduced(2));chordRoute.setBounds(row.reduced(2));
         left.removeFromTop(15);auto voice=left.removeFromTop(30);chordInv.setBounds(voice.removeFromLeft(voice.getWidth()/2).reduced(2));chordVoice.setBounds(voice.reduced(2));
         left.removeFromTop(20);
         for(int y=0;y<4;++y){auto line=left.removeFromTop(left.getHeight()/(4-y));for(int x=0;x<4;++x)chordCards[y*4+x].setBounds(line.removeFromLeft(line.getWidth()/(4-x)).reduced(2));}
@@ -1314,6 +1316,13 @@ private:
         for(int n=low;n<=high;++n){auto key=right.removeFromLeft(right.getWidth()/(high-n+1)).reduced(1,2);bool hit=false;for(int j=0;j<notes.count;++j)hit|=notes.notes[j]==n;const int pc=n%12;const bool black=pc==1||pc==3||pc==6||pc==8||pc==10;g.setColour(juce::Colour(hit?0xff32c5d5:black?0xff080e14:0xffe6ebef));g.fillRoundedRectangle(key.toFloat(),2);if(hit){g.setColour(juce::Colour(0xff101821));g.setFont(10);g.drawFittedText(displayNote(n),key,juce::Justification::centred,1);}}
     }
 public:
+    bool qualifyChordPresetWorkflow(juce::String& report)
+    {
+        auto initial=snapshot();
+        for(int i=0;i<int(motionChordPresets.size());++i){chordPreset.setSelectedId(i+2,juce::dontSendNotification);chordPreset.onChange();if(p.chordSettings().pack()!=motionChordPresets[i].settings.pack()){report+="Chord factory preset mismatch";return false;}}
+        auto expected=p.chordSettings().pack();juce::MemoryBlock state;p.getStateInformation(state);p.setChord({});p.setStateInformation(state.getData(),(int)state.getSize());if(p.chordSettings().pack()!=expected){report+="Chord preset project roundtrip";return false;}
+        apply(initial);undoHistory.clear();redoHistory.clear();refreshChord();return true;
+    }
     bool qualifyChord(int w,int h,bool fr,juce::String& report,int scaleChoice=100)
     {
         active=3;tabs[3].setToggleState(true,juce::dontSendNotification);
@@ -2220,7 +2229,7 @@ private:
     int inputHold=0,outputHold=0;
     std::array<juce::Slider,4> macros,globalKnobs,centralMacros;
     std::array<juce::TextButton,4> mapButtons;
-    std::array<juce::TextButton,16> chordCards;juce::TextButton chordOn,chordPlay;juce::ComboBox chordDuration,chordRoute;juce::ComboBox chordType,chordInv,chordVoice,chordProgression,chordTonic,chordMode;
+    std::array<juce::TextButton,16> chordCards;juce::TextButton chordOn,chordPlay;juce::ComboBox chordDuration,chordRoute,chordPreset;juce::ComboBox chordType,chordInv,chordVoice,chordProgression,chordTonic,chordMode;
     juce::TextButton seqOn;std::array<juce::TextButton,16> seqSlots;juce::TextButton seqPrev,seqNext,seqReset;juce::TextEditor seqName;int seqNameSlot=-1;std::array<juce::TextButton,8> seqTools;juce::Slider seqRandomAmount;bool seqRandomDragging=false,seqClipboardValid=false;MotionSeqSettings seqClipboard;std::uint32_t seqRandomSeed=0xa7c419d3u;std::array<juce::TextButton,4> seqRates,seqDirections,seqLengths;std::array<std::array<MotionSeqCell,16>,6> seqCells;std::array<juce::Slider,4> seqFeelKnobs;bool seqFeelDragging=false;
     juce::TextButton arpOn;std::array<juce::TextButton,12> arpRates;std::array<juce::TextButton,8> arpOctaves;std::array<MotionArpModeButton,9> arpModes;std::array<juce::TextButton,3> arpFlags;std::array<juce::Slider,6> arpDynamics;std::array<juce::TextButton,16> arpSlots;std::array<juce::TextButton,4> arpLengths;std::array<MotionArpStepButton,32> arpSteps;juce::TextButton arpEditClose,arpEditAccent,arpEditMenu;juce::TextEditor arpName;std::array<juce::Slider,3> arpStepSliders;bool arpEditOpen=false,arpStepDragging=false;int arpEditStep=0,arpNameSlot=-1;bool arpDragging=false;
     juce::TextButton matrixClose;juce::ComboBox matrixSource;
