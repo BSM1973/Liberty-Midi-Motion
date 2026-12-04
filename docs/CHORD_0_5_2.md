@@ -1,0 +1,2 @@
+# Chord MIDI integration candidate
+Real MIDI adapter, basic bilingual native controls, project state and preset snapshot persistence. Exclusive engines priority SEQ > ARP > CHORD, no chained generation yet. Default disabled. 48 adapter scenarios per OS; physical DAW and visual reference fidelity pending. Chord output capacity may exceed global engine 512 voices in extreme conditions; future qualification required.
