@@ -1041,6 +1041,7 @@ int main(int argc,char** argv)
         {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 177;stream.flush();}
         if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 178;
     }
+    {juce::String report;if(!editor.qualifyChordPresetWorkflow(report)){std::cerr<<report.toStdString();return 305;}}
     {auto a=captureProcessor.arpSettings();a.enabled=false;captureProcessor.setArp(a);auto s=captureProcessor.seqSettings();s.enabled=false;captureProcessor.setSeq(s);}
     for(int mode=0;mode<2;++mode)for(int i=0;i<6;++i)for(bool fr:{true,false})
     {
