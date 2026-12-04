@@ -1,0 +1,2 @@
+# Progression player candidate
+Host or internal clock, 1/2/4/8 quarter notes per chord, common tones retained, stop and discontinuity cleanup, persistent auto mode. Auto mode consumes played notes and produces fixed C4-based progression in selected tonic/channel. Panic inhibits generation for current block. Physical host and new UI validation pending.
