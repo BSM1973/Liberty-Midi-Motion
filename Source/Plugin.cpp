@@ -1175,7 +1175,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.4",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.5",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -1259,7 +1259,7 @@ private:
         chordOn.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff202c38));chordOn.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff14545e));addChildComponent(chordOn);
         const char* names[]={"Maj","Min","Dim","Aug","Sus2","Sus4","7","Maj7","Min7","m7b5","Dim7","6","Min6","9","Maj9","Min9"};
         for(int i=0;i<16;++i){chordType.addItem(names[i],i+1);auto& b=chordCards[i];b.setButtonText(names[i]);b.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff202c38));b.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff14545e));b.onClick=[this,i]{remember();auto c=p.chordSettings();c.type=i;c.progression=0;p.setChord(c);refreshChord();repaint();};addChildComponent(b);}for(int i=0;i<5;++i)chordInv.addItem(juce::String(i),i+1);
-        chordVoice.addItem("Close",1);chordVoice.addItem("Drop 2",2);chordVoice.addItem("Spread",3);
+        chordVoice.addItem("Close",1);chordVoice.addItem("Drop 2",2);chordVoice.addItem("Spread",3);chordVoice.addItem("Drop 3",4);chordVoice.addItem("Wide",5);chordVoice.addItem("Low Bass",6);
         chordProgression.addItem("OFF",1);const char* progressions[]={"I V vi IV","I vi IV V","ii V I I","I IV V I","vi IV I V","I IV vi V","I ii IV V","vi ii V I"};for(int i=0;i<8;++i)chordProgression.addItem(progressions[i],i+2);const char* tonics[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};for(int i=0;i<12;++i)chordTonic.addItem(tonics[i],i+1);chordMode.addItem("MAJ",1);chordMode.addItem("MIN",2);
         for(auto* c:{&chordType,&chordInv,&chordVoice,&chordProgression,&chordTonic,&chordMode}){c->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff202c38));c->setColour(juce::ComboBox::textColourId,juce::Colour(0xffeffcfd));addChildComponent(*c);}
         chordOn.onClick=[this]{remember();auto c=p.chordSettings();c.enabled=!c.enabled;p.setChord(c);if(c.enabled){auto a=p.arpSettings();a.enabled=false;p.setArp(a);auto s=p.seqSettings();s.enabled=false;p.setSeq(s);}refreshChord();refreshArp();refreshSeq();repaint();};

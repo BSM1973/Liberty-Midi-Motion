@@ -8,9 +8,9 @@ struct MotionChordSettings
     bool enabled=false;
     int type=0,inversion=0,voicing=0;
     int progression=0,tonic=0;bool minor=false;
-    void sanitize() noexcept {type=std::clamp(type,0,15);inversion=std::clamp(inversion,0,4);voicing=std::clamp(voicing,0,2);progression=std::clamp(progression,0,8);tonic=std::clamp(tonic,0,11);}
-    unsigned pack() const noexcept {return (enabled?1u:0u)|(unsigned(type)<<1)|(unsigned(inversion)<<5)|(unsigned(voicing)<<8)|(unsigned(progression)<<10)|(unsigned(tonic)<<14)|(minor?1u<<18:0u);}
-    static MotionChordSettings decode(unsigned x) noexcept {MotionChordSettings s{bool(x&1),int((x>>1)&15),int((x>>5)&7),int((x>>8)&3)};s.progression=int((x>>10)&15);s.tonic=int((x>>14)&15);s.minor=(x&(1u<<18))!=0;s.sanitize();return s;}
+    void sanitize() noexcept {type=std::clamp(type,0,15);inversion=std::clamp(inversion,0,4);voicing=std::clamp(voicing,0,5);progression=std::clamp(progression,0,8);tonic=std::clamp(tonic,0,11);}
+    unsigned pack() const noexcept {return (enabled?1u:0u)|(unsigned(type)<<1)|(unsigned(inversion)<<5)|((unsigned(voicing==3?6:voicing)&3u)<<8)|((unsigned(voicing==3?6:voicing)&4u)<<17)|(unsigned(progression)<<10)|(unsigned(tonic)<<14)|(minor?1u<<18:0u);}
+    static MotionChordSettings decode(unsigned x) noexcept {MotionChordSettings s{bool(x&1),int((x>>1)&15),int((x>>5)&7),int((x>>8)&3)};if(x&(1u<<19)){int v=int((x>>8)&3);s.voicing=v==2?3:std::min(5,4+v);}else s.voicing=std::min(s.voicing,2);s.progression=int((x>>10)&15);s.tonic=int((x>>14)&15);s.minor=(x&(1u<<18))!=0;s.sanitize();return s;}
 };
 struct MotionChordShape {std::array<int,5> intervals;int count;};
 inline constexpr std::array<MotionChordShape,16> motionChordLibrary{{
@@ -39,6 +39,9 @@ inline MotionChordNotes motionBuildChord(int root,MotionChordSettings s) noexcep
     for(int i=0;i<std::min(s.inversion,n-1);++i){int lowest=pitches[0];std::rotate(pitches.begin(),pitches.begin()+1,pitches.begin()+n);while(lowest<=pitches[n-2])lowest+=12;pitches[n-1]=lowest;}
     if(s.voicing==1&&n>=3)pitches[n-2]-=12;
     if(s.voicing==2&&n>=3)pitches[1]+=12;
+    if(s.voicing==3&&n>=3)pitches[n-3]-=12; // Drop 3
+    if(s.voicing==4&&n>=3){pitches[0]-=12;pitches[n-1]+=12;} // Wide
+    if(s.voicing==5&&n>=3){pitches[0]-=12;} // Low bass
     std::sort(pitches.begin(),pitches.begin()+n);
     MotionChordNotes out;
     for(int i=0;i<n;++i){int p=root+pitches[i];if(p>=0&&p<=127&&(out.count==0||out.notes[out.count-1]!=p))out.notes[out.count++]=p;}

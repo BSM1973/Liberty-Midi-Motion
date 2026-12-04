@@ -1,0 +1,2 @@
+# Advanced voicing candidate
+Six modes including Drop 3, Wide, Low Bass. Escape bit 19 preserves all legacy words with bit 19 clear, including reserved voicing 3. New modes available in native selector. Test pitch class preservation and exact positions over central register. Pending CI.
