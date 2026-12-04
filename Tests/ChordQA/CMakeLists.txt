@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(ChordState LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+enable_testing()
+add_executable(ChordState ChordState.cpp)
+target_include_directories(ChordState PRIVATE ../../Source)
+add_test(NAME ChordState COMMAND ChordState)
