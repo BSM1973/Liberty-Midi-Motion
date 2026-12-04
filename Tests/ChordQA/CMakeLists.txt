@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(ChordIntervals LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+enable_testing()
+add_executable(ChordIntervals ChordIntervals.cpp)
+target_include_directories(ChordIntervals PRIVATE ../../Source)
+add_test(NAME ChordIntervals COMMAND ChordIntervals)
