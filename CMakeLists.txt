@@ -184,3 +184,8 @@ add_test(NAME ChordPresetBank COMMAND MotionChordPresetBankQA)
 add_subdirectory(Tests/ChordNextChordMidiExport)
 add_subdirectory(Tests/ChordNextChordScheduler)
 add_subdirectory(Tests/ChordNextLearn)
+
+add_subdirectory(Tests/ChordNextStrumSchedulerBridge)
+add_executable(MotionStrumOverlapSafetyQA Tests/MotionStrumOverlapSafetyQA.cpp)
+target_include_directories(MotionStrumOverlapSafetyQA PRIVATE Source)
+add_test(NAME StrumOverlapSafety COMMAND MotionStrumOverlapSafetyQA)
