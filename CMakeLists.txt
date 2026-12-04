@@ -184,3 +184,7 @@ add_test(NAME ChordPresetBank COMMAND MotionChordPresetBankQA)
 add_subdirectory(Tests/ChordNextChordMidiExport)
 add_subdirectory(Tests/ChordNextChordScheduler)
 add_subdirectory(Tests/ChordNextLearn)
+
+add_executable(MotionLiveVoiceLeadingQA Tests/MotionLiveVoiceLeadingQA.cpp)
+target_include_directories(MotionLiveVoiceLeadingQA PRIVATE Source)
+add_test(NAME LiveVoiceLeading COMMAND MotionLiveVoiceLeadingQA)
