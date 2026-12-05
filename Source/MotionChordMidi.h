@@ -23,8 +23,11 @@ public:
         wasActive=active;pending=false;
         for(auto event:midi)
         {
-            pos=std::clamp(event.samplePosition,0,samples-1);const auto m=event.getMessage();const int ch=m.getChannel();
-            if(!active){scratch.addEvent(m,pos);continue;}
+            pos=std::clamp(event.samplePosition,0,samples-1);
+            // Forward unaffected MIDI directly; avoid constructing heap-backed SysEx messages.
+            const auto kind=event.numBytes>0&&event.data?event.data[0]&0xf0u:0u;
+            if(!active||event.numBytes!=3||(kind!=0x80u&&kind!=0x90u&&kind!=0xb0u)){if(event.numBytes>0&&event.data)scratch.addEvent(event.data,event.numBytes,pos);continue;}
+            const auto m=event.getMessage();const int ch=m.getChannel();
             if(m.isAllNotesOff()||m.isAllSoundOff()){engine.panic(ch,emit);scratch.addEvent(m,pos);}
             else if(m.isController()&&m.getControllerNumber()==64)engine.pedal(ch,m.getControllerValue()>=64,emit);
             else if(m.isController()&&m.getControllerNumber()==121){engine.pedal(ch,false,emit);scratch.addEvent(m,pos);}
