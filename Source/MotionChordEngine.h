@@ -56,12 +56,13 @@ inline int motionVoiceCost(MotionChordNotes a,MotionChordNotes b) noexcept {
 }
 inline MotionChordNotes motionVoiceLead(MotionChordNotes previous,int root,MotionChordSettings s) noexcept {
  auto best=motionBuildChord(root,s);if(previous.count<=0||best.count<=0)return best;
- auto target=best;int cost=motionVoiceCost(previous,best);
+ const auto target=best;int cost=motionVoiceCost(previous,best);if(cost==0)return best;
+ std::array<int,12> targetClasses{};for(int j=0;j<target.count;++j)++targetClasses[target.notes[j]%12];
  for(int i=0;i<5;++i)for(int v=0;v<6;++v){
  auto candidate=s;candidate.inversion=i;candidate.voicing=v;auto chord=motionBuildChord(root,candidate);
  if(chord.count!=target.count)continue;
- std::array<int,12> x{},y{};for(int j=0;j<chord.count;++j){++x[chord.notes[j]%12];++y[target.notes[j]%12];}
- if(x!=y)continue;int c=motionVoiceCost(previous,chord);if(c<cost){best=chord;cost=c;}
+ std::array<int,12> x{};for(int j=0;j<chord.count;++j)++x[chord.notes[j]%12];
+ if(x!=targetClasses)continue;int c=motionVoiceCost(previous,chord);if(c<cost){best=chord;cost=c;if(cost==0)return best;}
  }return best;
 }
 

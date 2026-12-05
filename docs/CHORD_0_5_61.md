@@ -1,0 +1,2 @@
+# Consolidation candidate
+Integrate green voice-leading optimization and benchmark, endurance, host buffer and capture recovery regression suites. Preserve all earlier qualification. Physical host and real-time soak remain open.
