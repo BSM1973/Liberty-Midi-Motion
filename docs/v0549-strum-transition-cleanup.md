@@ -1,0 +1,1 @@
+Preallocate the strum cleanup MIDI buffer at prepare. Do not lose pending cleanup across an empty host block. Verify the actual processor emits the released root and no delayed notes after switching mode. No CPU improvement claimed.

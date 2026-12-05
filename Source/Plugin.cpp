@@ -37,7 +37,7 @@ public:
     MotionGlobalEngine globalEngine;
     MotionArpEngine arpEngine;
     MotionSeqEngine seqEngine;
-    MotionChordMidi chordEngine;MotionStrumNativeAdapter strumEngine;int lastChordRoute=0;bool strumWasActive=false;
+    MotionChordMidi chordEngine;MotionStrumNativeAdapter strumEngine;juce::MidiBuffer strumCleanup;int lastChordRoute=0;bool strumWasActive=false;
     MotionProgressionPlayer progressionPlayer;
     MotionCaptureNativeAdapter<16384> chordCapture;
     // 0 idle, 1 start requested, 2 recording, 3 stop requested, 4 ready, 5 exporting, 6 invalid.
@@ -133,7 +133,7 @@ public:
     std::atomic<int> channel{1}, pitch{8192}, modulation{0};
     std::atomic<bool> panicRequested{false}, pitchDirty{false}, modDirty{false};
     const juce::String getName() const override { return "Liberty MIDI Motion"; }
-    void prepareToPlay(double rate, int block) override {traceSampleRate=rate>0?rate:44100.0;globalEngine.prepare(block);arpEngine.prepare();seqEngine.prepare();chordEngine.prepare();strumEngine.prepare();lastChordRoute=0;progressionPlayer.prepare();clock=MotionClock{};inputPedalMask=0;engineCleanup.ensureSize(65536);}
+    void prepareToPlay(double rate, int block) override {traceSampleRate=rate>0?rate:44100.0;globalEngine.prepare(block);arpEngine.prepare();seqEngine.prepare();chordEngine.prepare();strumEngine.prepare();strumCleanup.ensureSize(65536);lastChordRoute=0;progressionPlayer.prepare();clock=MotionClock{};inputPedalMask=0;engineCleanup.ensureSize(65536);}
     void releaseResources() override {}
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
@@ -237,8 +237,8 @@ public:
         auto processPlayer=[&](juce::MidiBuffer& data,bool enabled){progressionPlayer.process(data,samples,blockQuarter,tempo/(60.0*traceSampleRate),chord,channel.load(),enabled,transport.playing.load()!=0,syncReset);};
         engineCleanup.clear();
         if(!playerActive)processPlayer(engineCleanup,false);
-        if(!strumActive&&strumWasActive){juce::MidiBuffer empty;strumEngine.process(empty,samples,chord,0,1,false,true);engineCleanup.addEvents(empty,0,samples,0);}
-        strumWasActive=strumActive;
+        if(!strumActive&&strumWasActive&&samples>0){strumCleanup.clear();strumEngine.process(strumCleanup,samples,chord,0,1,false,true);engineCleanup.addEvents(strumCleanup,0,samples,0);}
+        if(samples>0)strumWasActive=strumActive;
         if(seqActive){processArp(engineCleanup,true);if(linkedSeq){processSeq(midi,false);processChord(midi,false);}else{processChord(engineCleanup,true);processSeq(midi,false);}}
         else if(arpActive){processSeq(engineCleanup,true);if(linkedArp){processChord(midi,false);processArp(midi,false);}else{processChord(engineCleanup,true);processArp(midi,false);}}
         else if(chordActive){processArp(engineCleanup,true);processSeq(engineCleanup,true);if(playerActive){processChord(engineCleanup,true);processPlayer(midi,true);}else if(strumActive){processChord(engineCleanup,true);strumEngine.process(midi,samples,chord,std::max(1,int(traceSampleRate*motionStrumSpacingMs(chord)/1000.0)),std::max(1,int(traceSampleRate*0.180)),chord.strumDown,syncReset||routeChanged);}else processChord(midi,false);}
