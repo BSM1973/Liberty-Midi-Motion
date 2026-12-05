@@ -1,0 +1,1 @@
+Hoist the invariant pitch-class histogram and exit on zero voice cost. Compare every result with the original exhaustive search including tie behavior and progression mode. No CPU improvement claimed until benchmarks run.
