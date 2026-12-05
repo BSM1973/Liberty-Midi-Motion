@@ -1,0 +1,2 @@
+# Benchmark
+20,000 note-on/off pairs per mode, four modes; median/p95/p99/max elapsed nanoseconds and static object sizes. CI timings are observational, not DAW CPU measurements. Run ctest -V -R ChordBenchmarkQA to inspect CSV.
