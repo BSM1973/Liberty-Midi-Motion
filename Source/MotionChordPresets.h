@@ -1,7 +1,7 @@
 #pragma once
 #include "MotionChordEngine.h"
 struct MotionChordPreset {const char* name;MotionChordSettings settings;};
-inline constexpr std::array<MotionChordPreset,24> motionChordPresets{{
+inline constexpr std::array<MotionChordPreset,48> motionChordPresets{{
  {"Major Triad",{true,0,0,0}},{"Minor Triad",{true,1,0,0}},{"Diminished",{true,2,0,0}},{"Augmented",{true,3,0,0}},
  {"Suspended 2",{true,4,0,0}},{"Suspended 4",{true,5,0,0}},{"Dominant 7",{true,6,0,0}},{"Major 7",{true,7,0,0}},
  {"Minor 7",{true,8,0,0}},{"Half Diminished",{true,9,0,0}},{"Diminished 7",{true,10,0,0}},{"Major 6",{true,11,0,0}},
@@ -9,5 +9,29 @@ inline constexpr std::array<MotionChordPreset,24> motionChordPresets{{
  {"Pop Progression",{true,0,0,0,1,0,false}},{"Minor Pop",{true,0,0,0,1,9,true}},
  {"Diatonic Jazz",{true,0,1,1,3,2,false}},{"Open Cadence",{true,0,0,2,4,5,false}},
  {"Minor Ballad",{true,0,1,0,5,4,true}},{"Soul Progression",{true,0,1,1,6,7,false}},
- {"Open Folk",{true,0,0,2,7,0,false}},{"Minor Cadence",{true,0,0,0,8,2,true}}
+ {"Open Folk",{true,0,0,2,7,0,false}},{"Minor Cadence",{true,0,0,0,8,2,true}},
+ {"Neo Soul Major 9",{true,14,1,1}},
+ {"Neo Soul Minor 9",{true,15,1,1}},
+ {"Jazz Shell Dominant",{true,6,2,1}},
+ {"Jazz Wide Major 7",{true,7,1,4}},
+ {"Jazz Low Minor 7",{true,8,0,5}},
+ {"Cinematic Wide Minor",{true,1,0,4}},
+ {"Cinematic Wide Major",{true,0,0,4}},
+ {"Ambient Spread Sus2",{true,4,0,2}},
+ {"Ambient Spread Sus4",{true,5,0,2}},
+ {"Gospel Major 6",{true,11,2,1}},
+ {"Funk Dominant 9",{true,13,2,2}},
+ {"Latin Minor 6",{true,12,1,2}},
+ {"Fusion Half Diminished",{true,9,1,4}},
+ {"Tension Diminished 7",{true,10,1,2}},
+ {"Augmented Drop 3",{true,3,1,3}},
+ {"Pop Major First",{true,0,1,0}},
+ {"Pop Minor Second",{true,1,2,0}},
+ {"Deep Bass Sus4",{true,5,0,5}},
+ {"Wide Major 9",{true,14,0,4}},
+ {"Wide Minor 9",{true,15,0,4}},
+ {"Drop 3 Major 7",{true,7,0,3}},
+ {"Drop 3 Minor 7",{true,8,0,3}},
+ {"Open Dominant 7",{true,6,0,2}},
+ {"Low Bass Dominant 9",{true,13,0,5}}
 }};
