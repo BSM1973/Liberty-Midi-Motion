@@ -9,11 +9,12 @@ struct MotionChordSettings
 {
     bool enabled=false;
     int type=0,inversion=0,voicing=0;
-    int progression=0,tonic=0;bool minor=false;bool autoPlay=false;int duration=2;int route=0;bool voiceLeading=false;bool humanize=false;bool strum=false;
-    void sanitize() noexcept {type=std::clamp(type,0,15);inversion=std::clamp(inversion,0,4);voicing=std::clamp(voicing,0,5);progression=std::clamp(progression,0,8);tonic=std::clamp(tonic,0,11);duration=std::clamp(duration,0,3);route=std::clamp(route,0,2);}
-    unsigned pack() const noexcept {return (enabled?1u:0u)|(unsigned(type)<<1)|(unsigned(inversion)<<5)|((unsigned(voicing==3?6:voicing)&3u)<<8)|((unsigned(voicing==3?6:voicing)&4u)<<17)|(unsigned(progression)<<10)|(unsigned(tonic)<<14)|(minor?1u<<18:0u)|(autoPlay?1u<<20:0u)|(unsigned(duration^2)<<21)|(unsigned(route)<<23)|(voiceLeading?1u<<25:0u)|(humanize?1u<<26:0u)|(strum?1u<<27:0u);}
-    static MotionChordSettings decode(unsigned x) noexcept {MotionChordSettings s{bool(x&1),int((x>>1)&15),int((x>>5)&7),int((x>>8)&3)};if(x&(1u<<19)){int v=int((x>>8)&3);s.voicing=v==2?3:std::min(5,4+v);}else s.voicing=std::min(s.voicing,2);s.progression=int((x>>10)&15);s.tonic=int((x>>14)&15);s.minor=(x&(1u<<18))!=0;s.autoPlay=(x&(1u<<20))!=0;s.duration=int((x>>21)&3)^2;s.route=int((x>>23)&3);s.voiceLeading=(x&(1u<<25))!=0;s.humanize=(x&(1u<<26))!=0;s.strum=(x&(1u<<27))!=0;s.sanitize();return s;}
+    int progression=0,tonic=0;bool minor=false;bool autoPlay=false;int duration=2;int route=0;bool voiceLeading=false;bool humanize=false;bool strum=false;int strumSpeed=0;bool strumDown=false;
+    void sanitize() noexcept {type=std::clamp(type,0,15);inversion=std::clamp(inversion,0,4);voicing=std::clamp(voicing,0,5);progression=std::clamp(progression,0,8);tonic=std::clamp(tonic,0,11);duration=std::clamp(duration,0,3);route=std::clamp(route,0,2);strumSpeed=std::clamp(strumSpeed,0,3);}
+    unsigned pack() const noexcept {return (enabled?1u:0u)|(unsigned(type)<<1)|(unsigned(inversion)<<5)|((unsigned(voicing==3?6:voicing)&3u)<<8)|((unsigned(voicing==3?6:voicing)&4u)<<17)|(unsigned(progression)<<10)|(unsigned(tonic)<<14)|(minor?1u<<18:0u)|(autoPlay?1u<<20:0u)|(unsigned(duration^2)<<21)|(unsigned(route)<<23)|(voiceLeading?1u<<25:0u)|(humanize?1u<<26:0u)|(strum?1u<<27:0u)|(unsigned(strumSpeed)<<28)|(strumDown?1u<<30:0u);}
+    static MotionChordSettings decode(unsigned x) noexcept {MotionChordSettings s{bool(x&1),int((x>>1)&15),int((x>>5)&7),int((x>>8)&3)};if(x&(1u<<19)){int v=int((x>>8)&3);s.voicing=v==2?3:std::min(5,4+v);}else s.voicing=std::min(s.voicing,2);s.progression=int((x>>10)&15);s.tonic=int((x>>14)&15);s.minor=(x&(1u<<18))!=0;s.autoPlay=(x&(1u<<20))!=0;s.duration=int((x>>21)&3)^2;s.route=int((x>>23)&3);s.voiceLeading=(x&(1u<<25))!=0;s.humanize=(x&(1u<<26))!=0;s.strum=(x&(1u<<27))!=0;s.strumSpeed=int((x>>28)&3);s.strumDown=(x&(1u<<30))!=0;s.sanitize();return s;}
 };
+inline int motionStrumSpacingMs(MotionChordSettings s) noexcept { constexpr int times[]={12,6,24,48};return times[std::clamp(s.strumSpeed,0,3)]; }
 struct MotionChordShape {std::array<int,5> intervals;int count;};
 inline constexpr std::array<MotionChordShape,16> motionChordLibrary{{
     {{{0,4,7,0,0}},3}, {{{0,3,7,0,0}},3}, {{{0,3,6,0,0}},3}, {{{0,4,8,0,0}},3},
