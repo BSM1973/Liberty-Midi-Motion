@@ -1,0 +1,2 @@
+# Capture realtime candidate
+Inspect raw JUCE MIDI metadata, skipping non-note messages before constructing MidiMessage objects. Preserve note-on velocity-zero semantics. Test long SysEx interleaving and SMF roundtrip. No allocation-free certification for the entire plugin.

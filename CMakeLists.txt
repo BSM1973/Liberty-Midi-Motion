@@ -273,3 +273,10 @@ add_executable(MotionChordLearnConcurrencyQA Tests/MotionChordLearnConcurrencyQA
 target_include_directories(MotionChordLearnConcurrencyQA PRIVATE Source)
 add_test(NAME ChordLearnConcurrencyQA COMMAND MotionChordLearnConcurrencyQA)
 target_link_libraries(MotionChordLearnConcurrencyQA PRIVATE Threads::Threads)
+
+juce_add_console_app(MotionCaptureRawMidiQA PRODUCT_NAME "MotionCaptureRawMidiQA")
+target_sources(MotionCaptureRawMidiQA PRIVATE Tests/MotionCaptureRawMidiQA.cpp)
+target_include_directories(MotionCaptureRawMidiQA PRIVATE Source)
+target_compile_definitions(MotionCaptureRawMidiQA PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+target_link_libraries(MotionCaptureRawMidiQA PRIVATE juce::juce_audio_basics juce::juce_recommended_config_flags)
+add_test(NAME CaptureRawMidiQA COMMAND MotionCaptureRawMidiQA)
