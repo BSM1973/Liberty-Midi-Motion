@@ -1,0 +1,1 @@
+Exercise real processor capture start, stop, SMF parse, repeated capture and rejection of empty recording. File chooser and physical DAW tests remain open.
