@@ -1,0 +1,1 @@
+Native processor simulation across five sample rates, six buffer sizes and three MIDI channels, with smaller subsequent host blocks. This is not a physical DAW test.
