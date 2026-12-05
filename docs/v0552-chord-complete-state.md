@@ -1,0 +1,1 @@
+Exercise combined native state serialization and legacy defaults. Includes snapshot equality for humanization depth. No physical DAW test.
