@@ -203,3 +203,7 @@ target_include_directories(MotionCaptureNativeRoundtripQA PRIVATE Source)
 target_compile_definitions(MotionCaptureNativeRoundtripQA PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(MotionCaptureNativeRoundtripQA PRIVATE juce::juce_audio_basics juce::juce_recommended_config_flags)
 add_test(NAME CaptureNativeRoundtrip COMMAND MotionCaptureNativeRoundtripQA)
+
+add_executable(MotionLearnRoutePersistenceQA Tests/MotionLearnRoutePersistenceQA.cpp)
+target_include_directories(MotionLearnRoutePersistenceQA PRIVATE Source)
+add_test(NAME LearnRoutePersistence COMMAND MotionLearnRoutePersistenceQA)
