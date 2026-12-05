@@ -329,7 +329,7 @@ public:
         state.setAttribute("language", french.load() ? "fr" : "en");
         state.setAttribute("channel", channel.load());
         state.setAttribute("scale",uiScale.load());
-        state.setAttribute("chord",(int)chordSettings().pack());state.setAttribute("bypass",performance.bypass.load());MotionArpSettings arp;MotionArpBank bank;readArpConfiguration(arp,bank);state.setAttribute("arp",arp.pack());state.setAttribute("arpDynamics",arp.dynamicsPack());motionWriteArpBank(state,bank);MotionSeqSettings seq;MotionSeqBank seqBank;readSeqConfiguration(seq,seqBank);motionWriteSeq(state,seq);motionWriteSeqBank(state,seqBank);
+        const auto learnRoutes=chordLearn.snapshot();for(int i=1;i<7;++i)state.setAttribute("chordLearn"+juce::String(i),learnRoutes[i]);state.setAttribute("chord",(int)chordSettings().pack());state.setAttribute("bypass",performance.bypass.load());MotionArpSettings arp;MotionArpBank bank;readArpConfiguration(arp,bank);state.setAttribute("arp",arp.pack());state.setAttribute("arpDynamics",arp.dynamicsPack());motionWriteArpBank(state,bank);MotionSeqSettings seq;MotionSeqBank seqBank;readSeqConfiguration(seq,seqBank);motionWriteSeq(state,seq);motionWriteSeqBank(state,seqBank);
         const auto sync=syncSettings();state.setAttribute("internal",sync.internal);state.setAttribute("bpm100",sync.bpm100);state.setAttribute("signature",sync.signature);state.setAttribute("division",sync.division);
         for(int i=0;i<4;++i)
         {
@@ -353,7 +353,7 @@ public:
                 uiScale.store(scale==75||scale==125||scale==150?scale:100);
                 setChord(MotionChordSettings::decode((unsigned)state->getIntAttribute("chord",0)));performance.setBypass(state->getBoolAttribute("bypass",false));setArpConfiguration(MotionArpSettings::decode(state->getIntAttribute("arp",MotionArpSettings{}.pack()),state->getIntAttribute("arpDynamics",MotionArpSettings{}.dynamicsPack())),motionReadArpBank(*state));const auto seq=motionReadSeq(*state);setSeqConfiguration(seq,motionReadSeqBank(*state,seq));
                 setSync({state->getBoolAttribute("internal",false),state->getIntAttribute("bpm100",12000),state->getIntAttribute("signature",44),state->getIntAttribute("division",16)});
-                performance.learnTarget.store(-1);
+                performance.learnTarget.store(-1);std::array<int,7> learnRoutes{};learnRoutes.fill(-1);for(int i=1;i<7;++i)learnRoutes[i]=state->getIntAttribute("chordLearn"+juce::String(i),-1);chordLearn.restore(learnRoutes);
                 for(int i=0;i<4;++i)
                 {
                     performance.set(i,state->getIntAttribute("macro"+juce::String(i),PerformanceState::defaults[i]));
@@ -1208,7 +1208,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.42",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.46",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);

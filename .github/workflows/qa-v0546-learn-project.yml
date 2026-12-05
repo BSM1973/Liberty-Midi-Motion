@@ -1,0 +1,141 @@
+name: QA v0.5.46 MIDI Learn Project Persistence
+on:
+  push:
+    branches: [qa/v0546-midi-learn-project-persistence]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: midi-motion-fast-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  window:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.guard.outputs.build }}
+    steps:
+      - id: guard
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" != schedule ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            now=$(date -u +%s)
+            start=$(date -u -d '2026-12-02 18:00:00' +%s)
+            end=$(date -u -d '2026-12-03 08:00:00' +%s)
+            if (( now >= start && now < end )); then
+              echo "build=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "build=false" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+  build:
+    needs: window
+    if: needs.window.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            name: macOS ARM64
+            arch: '-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0'
+          - os: windows-2022
+            name: Windows x64
+            arch: '-A x64'
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.arch }}
+      - name: Compile
+        run: cmake --build build --config Release --parallel 2
+      - name: Sign native macOS bundles
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for bundle in "build/LibertyMidiMotion_artefacts/Release/VST3/Liberty MIDI Motion.vst3" "build/LibertyMidiMotionNativeAU_artefacts/Release/AU/Liberty MIDI Motion.component"; do
+            test -d "$bundle"
+            /usr/bin/codesign --force --deep --sign - "$bundle"
+            /usr/bin/codesign --verify --deep --strict "$bundle"
+          done
+      - name: Test
+        shell: bash
+        run: |
+          mkdir -p build/motion-ui-qa
+          ctest --test-dir build -C Release --output-on-failure
+      - name: Validate native Audio Unit
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          component="build/LibertyMidiMotionNativeAU_artefacts/Release/AU/Liberty MIDI Motion.component"
+          executable="$component/Contents/MacOS/Liberty MIDI Motion"
+          test -x "$executable"
+          /usr/libexec/PlistBuddy -c 'Print :AudioComponents:0' "$component/Contents/Info.plist"
+          /usr/bin/vtool -show-build "$executable" | tee build/motion-ui-qa/au-build-target.txt
+          grep -Eq 'minos[[:space:]]+13\.0([[:space:]]|$)' build/motion-ui-qa/au-build-target.txt
+          /usr/bin/codesign --verify --deep --strict "$component"
+          # Install in the system component directory on the ephemeral runner.
+          # Registration is asynchronous; wait for discovery before invoking validation.
+          installed="/Library/Audio/Plug-Ins/Components/Liberty MIDI Motion.component"
+          sudo mkdir -p /Library/Audio/Plug-Ins/Components
+          sudo /usr/bin/ditto "$component" "$installed"
+          /usr/bin/codesign --verify --deep --strict "$installed"
+          killall AudioComponentRegistrar 2>/dev/null || true
+          discovered=false
+          for attempt in {1..12}; do
+            /usr/bin/auval -a > build/motion-ui-qa/au-registration.txt 2>&1 || true
+            if grep -Eq 'aumi[[:space:]]+Lmmo[[:space:]]+Lbms' build/motion-ui-qa/au-registration.txt; then
+              discovered=true
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$discovered" != true ]]; then
+            cat build/motion-ui-qa/au-registration.txt
+            echo "AU discovery failed after registration polling" >&2
+            exit 1
+          fi
+          /usr/bin/auval -v aumi Lmmo Lbms > build/motion-ui-qa/au-validation.txt 2>&1 || { cat build/motion-ui-qa/au-validation.txt; exit 1; }
+          cat build/motion-ui-qa/au-validation.txt
+          grep -F 'AU VALIDATION SUCCEEDED' build/motion-ui-qa/au-validation.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: midi-motion-ui-${{ matrix.os }}
+          path: |
+            build/motion-ui-qa/*.png
+            build/motion-ui-qa/*.csv
+            build/motion-ui-qa/au-*.txt
+          if-no-files-found: warn
+      - name: Package macOS formats separately
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p packages
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "build/LibertyMidiMotion_artefacts/Release/VST3/Liberty MIDI Motion.vst3" packages/Liberty-MIDI-Motion-VST3-macOS-ARM64.zip
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "build/LibertyMidiMotionNativeAU_artefacts/Release/AU/Liberty MIDI Motion.component" packages/Liberty-MIDI-Motion-AU-macOS-ARM64.zip
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: Liberty-MIDI-Motion-VST3-macOS-ARM64
+          path: packages/Liberty-MIDI-Motion-VST3-macOS-ARM64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: Liberty-MIDI-Motion-AU-macOS-ARM64
+          path: packages/Liberty-MIDI-Motion-AU-macOS-ARM64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: Liberty-MIDI-Motion-VST3-Windows-x64
+          path: build/LibertyMidiMotion_artefacts/Release/VST3/
+          if-no-files-found: error
