@@ -1,0 +1,2 @@
+# Expanded native graphical qualification
+Inspect all chord selectors and the 22 explicit control rectangles in the existing six-size, bilingual UI matrix. No visual approval or host certification is claimed.

@@ -1350,7 +1350,10 @@ public:
     {
         active=3;tabs[3].setToggleState(true,juce::dontSendNotification);
         if(!qualifyUI(w,h,fr,false,report,scaleChoice))return false;
-        for(auto* c:{&chordType,&chordInv,&chordVoice,&chordProgression,&chordTonic,&chordMode})if(!motionCheckComboText(*c,report)||!motionCheckComboOptions(*c,report))return false;
+        for(auto* c:{&chordType,&chordInv,&chordVoice,&chordProgression,&chordTonic,&chordMode,&chordPreset,&chordRoute,&chordDuration,&chordStrumSpeed,&chordStrumDirection,&chordStrumGate,&chordHumanizeDepth,&chordLearnParam})if(!motionCheckComboText(*c,report)||!motionCheckComboOptions(*c,report))return false;
+        std::array<juce::Component*,20> controls{{&chordType,&chordInv,&chordVoice,&chordProgression,&chordTonic,&chordMode,&chordPreset,&chordRoute,&chordDuration,&chordStrumSpeed,&chordStrumDirection,&chordStrumGate,&chordHumanizeDepth,&chordLearnParam,&chordOn,&chordPlay,&chordHumanize,&chordVoiceLead,&chordStrum,&chordLearnButton}};
+        for(std::size_t i=0;i<controls.size();++i){auto* a=controls[i];if(!a->isVisible()||a->getWidth()<16||a->getHeight()<12||!getLocalBounds().contains(a->getBounds())){report+="Chord control geometry: "+a->getName();return false;}for(std::size_t j=0;j<i;++j)if(a->getBounds().intersects(controls[j]->getBounds())){report+="Chord control overlap";return false;}for(auto* b:{&chordCaptureButton,&chordExportButton})if(a->getBounds().intersects(b->getBounds())){report+="Chord capture overlap";return false;}}
+        if(!chordCaptureButton.isVisible()||!chordExportButton.isVisible()||chordCaptureButton.getBounds().intersects(chordExportButton.getBounds())){report+="Chord capture geometry";return false;}
         return true;
     }
 private:
