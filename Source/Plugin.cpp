@@ -38,7 +38,7 @@ public:
     MotionGlobalEngine globalEngine;
     MotionArpEngine arpEngine;
     MotionSeqEngine seqEngine;
-    MotionChordMidi chordEngine;MotionStrumNativeAdapter strumEngine;int lastChordRoute=0;bool strumWasActive=false;
+    MotionChordMidi chordEngine;MotionStrumNativeAdapter strumEngine;juce::MidiBuffer strumCleanup;int lastChordRoute=0;bool strumWasActive=false;
     MotionProgressionPlayer progressionPlayer;
     MotionCaptureNativeAdapter<16384> chordCapture;
     // 0 idle, 1 start requested, 2 recording, 3 stop requested, 4 ready, 5 exporting, 6 invalid.
@@ -134,7 +134,7 @@ public:
     std::atomic<int> channel{1}, pitch{8192}, modulation{0};
     std::atomic<bool> panicRequested{false}, pitchDirty{false}, modDirty{false};
     const juce::String getName() const override { return "Liberty MIDI Motion"; }
-    void prepareToPlay(double rate, int block) override {traceSampleRate=rate>0?rate:44100.0;globalEngine.prepare(block);arpEngine.prepare();seqEngine.prepare();chordEngine.prepare();strumEngine.prepare();lastChordRoute=0;progressionPlayer.prepare();clock=MotionClock{};inputPedalMask=0;engineCleanup.ensureSize(65536);}
+    void prepareToPlay(double rate, int block) override {traceSampleRate=rate>0?rate:44100.0;globalEngine.prepare(block);arpEngine.prepare();seqEngine.prepare();chordEngine.prepare();strumEngine.prepare();strumCleanup.ensureSize(65536);lastChordRoute=0;progressionPlayer.prepare();clock=MotionClock{};inputPedalMask=0;engineCleanup.ensureSize(65536);}
     void releaseResources() override {}
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
@@ -238,8 +238,8 @@ public:
         auto processPlayer=[&](juce::MidiBuffer& data,bool enabled){progressionPlayer.process(data,samples,blockQuarter,tempo/(60.0*traceSampleRate),chord,channel.load(),enabled,transport.playing.load()!=0,syncReset);};
         engineCleanup.clear();
         if(!playerActive)processPlayer(engineCleanup,false);
-        if(!strumActive&&strumWasActive){juce::MidiBuffer empty;strumEngine.process(empty,samples,chord,0,1,false,true);engineCleanup.addEvents(empty,0,samples,0);}
-        strumWasActive=strumActive;
+        if(!strumActive&&strumWasActive&&samples>0){strumCleanup.clear();strumEngine.process(strumCleanup,samples,chord,0,1,false,true);engineCleanup.addEvents(strumCleanup,0,samples,0);}
+        if(samples>0)strumWasActive=strumActive;
         if(seqActive){processArp(engineCleanup,true);if(linkedSeq){processSeq(midi,false);processChord(midi,false);}else{processChord(engineCleanup,true);processSeq(midi,false);}}
         else if(arpActive){processSeq(engineCleanup,true);if(linkedArp){processChord(midi,false);processArp(midi,false);}else{processChord(engineCleanup,true);processArp(midi,false);}}
         else if(chordActive){processArp(engineCleanup,true);processSeq(engineCleanup,true);if(playerActive){processChord(engineCleanup,true);processPlayer(midi,true);}else if(strumActive){processChord(engineCleanup,true);strumEngine.process(midi,samples,chord,std::max(1,int(traceSampleRate*motionStrumSpacingMs(chord)/1000.0)),motionStrumGateSamples(chord.strumGateChoice,traceSampleRate),chord.strumDown,syncReset||routeChanged);}else processChord(midi,false);}
@@ -1209,7 +1209,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.48",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.55",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -1350,7 +1350,10 @@ public:
     {
         active=3;tabs[3].setToggleState(true,juce::dontSendNotification);
         if(!qualifyUI(w,h,fr,false,report,scaleChoice))return false;
-        for(auto* c:{&chordType,&chordInv,&chordVoice,&chordProgression,&chordTonic,&chordMode})if(!motionCheckComboText(*c,report)||!motionCheckComboOptions(*c,report))return false;
+        for(auto* c:{&chordType,&chordInv,&chordVoice,&chordProgression,&chordTonic,&chordMode,&chordPreset,&chordRoute,&chordDuration,&chordStrumSpeed,&chordStrumDirection,&chordStrumGate,&chordHumanizeDepth,&chordLearnParam})if(!motionCheckComboText(*c,report)||!motionCheckComboOptions(*c,report))return false;
+        std::array<juce::Component*,20> controls{{&chordType,&chordInv,&chordVoice,&chordProgression,&chordTonic,&chordMode,&chordPreset,&chordRoute,&chordDuration,&chordStrumSpeed,&chordStrumDirection,&chordStrumGate,&chordHumanizeDepth,&chordLearnParam,&chordOn,&chordPlay,&chordHumanize,&chordVoiceLead,&chordStrum,&chordLearnButton}};
+        for(std::size_t i=0;i<controls.size();++i){auto* a=controls[i];if(!a->isVisible()||a->getWidth()<16||a->getHeight()<12||!getLocalBounds().contains(a->getBounds())){report+="Chord control geometry: "+a->getName();return false;}for(std::size_t j=0;j<i;++j)if(a->getBounds().intersects(controls[j]->getBounds())){report+="Chord control overlap";return false;}for(auto* b:{&chordCaptureButton,&chordExportButton})if(a->getBounds().intersects(b->getBounds())){report+="Chord capture overlap";return false;}}
+        if(!chordCaptureButton.isVisible()||!chordExportButton.isVisible()||chordCaptureButton.getBounds().intersects(chordExportButton.getBounds())){report+="Chord capture geometry";return false;}
         return true;
     }
 private:

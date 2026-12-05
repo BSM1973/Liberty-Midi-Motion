@@ -1,0 +1,2 @@
+# Professional consolidation
+Merge green graphical qualification, preallocated strum cleanup, native capture lifecycle, complete state and concurrent learn regressions. Native CI pending; hardware host checks remain open.
