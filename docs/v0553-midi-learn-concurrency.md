@@ -1,0 +1,1 @@
+Concurrent route restore/snapshot and MIDI observe stress. Contended CCs may be skipped by design. No latency or CPU certification.

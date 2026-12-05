@@ -248,3 +248,9 @@ target_sources(MotionChordLearnProjectQA PRIVATE Tests/MotionChordLearnProjectQA
 target_compile_definitions(MotionChordLearnProjectQA PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(MotionChordLearnProjectQA PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
 add_test(NAME ChordLearnProject COMMAND MotionChordLearnProjectQA)
+
+find_package(Threads REQUIRED)
+add_executable(MotionChordLearnConcurrencyQA Tests/MotionChordLearnConcurrencyQA.cpp)
+target_include_directories(MotionChordLearnConcurrencyQA PRIVATE Source)
+target_link_libraries(MotionChordLearnConcurrencyQA PRIVATE Threads::Threads)
+add_test(NAME ChordLearnConcurrencyQA COMMAND MotionChordLearnConcurrencyQA)
