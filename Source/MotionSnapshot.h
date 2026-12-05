@@ -21,7 +21,7 @@ struct MotionSnapshot
     PerformanceState::Values maps{PerformanceState::defaultMap,PerformanceState::defaultMap,PerformanceState::defaultMap,PerformanceState::defaultMap};
     PerformanceState::Values globals=PerformanceState::globalDefaults,globalRoutes{-1,-1,-1,-1};
     bool operator==(const MotionSnapshot& o) const noexcept
-    { return values==o.values && routes==o.routes && channel==o.channel && bypass==o.bypass && globals==o.globals && globalRoutes==o.globalRoutes && sync==o.sync && maps==o.maps && matrix==o.matrix && arp==o.arp && arpBank==o.arpBank && seq==o.seq && seqBank==o.seqBank && chord.pack()==o.chord.pack(); }
+    { return values==o.values && routes==o.routes && channel==o.channel && bypass==o.bypass && globals==o.globals && globalRoutes==o.globalRoutes && sync==o.sync && maps==o.maps && matrix==o.matrix && arp==o.arp && arpBank==o.arpBank && seq==o.seq && seqBank==o.seqBank && chord.pack()==o.chord.pack() && chord.humanizeAmount==o.chord.humanizeAmount && chord.strumGateChoice==o.chord.strumGateChoice; }
     bool operator!=(const MotionSnapshot& o) const noexcept {return !(*this==o);}
     void sanitize() noexcept
     {
