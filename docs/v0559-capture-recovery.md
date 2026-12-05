@@ -1,0 +1,1 @@
+Reject incomplete captures transactionally and verify the next recording can export. Native JUCE adapter test across every MIDI note and channel.
