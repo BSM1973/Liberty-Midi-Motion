@@ -299,3 +299,7 @@ target_include_directories(MotionCaptureRecoveryQA PRIVATE Source)
 target_compile_definitions(MotionCaptureRecoveryQA PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(MotionCaptureRecoveryQA PRIVATE juce::juce_audio_basics juce::juce_recommended_config_flags)
 add_test(NAME CaptureRecoveryQA COMMAND MotionCaptureRecoveryQA)
+
+add_executable(MotionStrumOverlapEnduranceQA Tests/MotionStrumOverlapEnduranceQA.cpp)
+target_include_directories(MotionStrumOverlapEnduranceQA PRIVATE Source)
+add_test(NAME StrumOverlapEnduranceQA COMMAND MotionStrumOverlapEnduranceQA)
