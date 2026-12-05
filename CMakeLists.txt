@@ -273,3 +273,7 @@ add_executable(MotionChordLearnConcurrencyQA Tests/MotionChordLearnConcurrencyQA
 target_include_directories(MotionChordLearnConcurrencyQA PRIVATE Source)
 add_test(NAME ChordLearnConcurrencyQA COMMAND MotionChordLearnConcurrencyQA)
 target_link_libraries(MotionChordLearnConcurrencyQA PRIVATE Threads::Threads)
+
+add_executable(MotionVoiceLeadingABQA Tests/MotionVoiceLeadingABQA.cpp)
+target_include_directories(MotionVoiceLeadingABQA PRIVATE Source)
+add_test(NAME VoiceLeadingABQA COMMAND MotionVoiceLeadingABQA)
