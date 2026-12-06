@@ -1,0 +1,2 @@
+# Native instance isolation
+Two processors with distinct chord settings, independent held notes and panic. 256 scenarios over 16 channels, four rates and four block sizes. Native processor tests, not external DAW certification.

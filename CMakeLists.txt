@@ -370,3 +370,10 @@ target_compile_definitions(MotionChordHourQA PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE
 target_link_libraries(MotionChordHourQA PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
 add_test(NAME ChordHourQA COMMAND MotionChordHourQA)
 set_tests_properties(ChordHourQA PROPERTIES TIMEOUT 180)
+
+juce_add_console_app(MotionChordInstanceIsolationQA PRODUCT_NAME "MotionChordInstanceIsolationQA")
+target_sources(MotionChordInstanceIsolationQA PRIVATE Tests/MotionChordInstanceIsolationQA.cpp)
+target_include_directories(MotionChordInstanceIsolationQA PRIVATE Source)
+target_compile_definitions(MotionChordInstanceIsolationQA PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+target_link_libraries(MotionChordInstanceIsolationQA PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
+add_test(NAME ChordInstanceIsolationQA COMMAND MotionChordInstanceIsolationQA)
