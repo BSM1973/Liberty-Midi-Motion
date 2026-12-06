@@ -31,8 +31,11 @@ int main(int argc,char** argv)
     int scenarios=0,events=0;
     for(double rate:{44100.0,48000.0,88200.0,96000.0,192000.0})for(int buffer:{32,64,127,128,256,512,1024,2048})
     {
-        plugin->setStateInformation(initial.getData(),(int)initial.getSize());
-        plugin->prepareToPlay(rate,buffer);
+        // Create a new host instance for every configuration, so the rate/buffer matrix does not depend on host reconfiguration history.
+        auto fresh=manager.createPluginInstance(*types[0],rate,buffer,error);
+        if(!fresh){std::cerr<<"VST3 create at "<<rate<<" / "<<buffer<<": "<<error.toStdString()<<std::endl;return 15;}
+        fresh->setStateInformation(initial.getData(),(int)initial.getSize());
+        fresh->prepareToPlay(rate,buffer);
         juce::AudioBuffer<float> block(2,buffer);
         for(int channel=1;channel<=16;++channel)
         {
@@ -42,7 +45,7 @@ int main(int argc,char** argv)
                 block.clear();for(int c=0;c<2;++c)block.setSample(c,0,.5f);
                 midi.clear();const int pos=phase?buffer-1:buffer/2;
                 midi.addEvent(phase?juce::MidiMessage::noteOff(channel,note):juce::MidiMessage::noteOn(channel,note,(juce::uint8)100),pos);
-                plugin->processBlock(block,midi);
+                fresh->processBlock(block,midi);
                 int matched=0,notes=0;
                 for(auto event:midi)
                 {
@@ -50,11 +53,11 @@ int main(int argc,char** argv)
                     if(m.getChannel()==channel&&m.getNoteNumber()==note&&event.samplePosition==pos&&(phase?m.isNoteOff():m.isNoteOn()))++matched;
                 }
                 if(matched!=1||notes!=1||(block.getMagnitude(0,buffer)!=0.0f||block.getMagnitude(1,buffer)!=0.0f))
-                {std::cerr<<"VST3 matrix rate "<<rate<<" buffer "<<buffer<<" channel "<<channel<<" phase "<<phase<<" matches "<<matched<<" notes "<<notes<<std::endl;return 9;}
+                {std::cerr<<"VST3 matrix rate "<<rate<<" buffer "<<buffer<<" channel "<<channel<<" phase "<<phase<<" matches "<<matched<<" notes "<<notes<<" L "<<block.getMagnitude(0,buffer)<<" R "<<block.getMagnitude(1,buffer)<<std::endl;return 9;}
                 ++events;
             }
         }
-        ++scenarios;plugin->releaseResources();
+        ++scenarios;fresh->releaseResources();
     }
     std::cout<<"VST3 matrix scenarios "<<scenarios<<", MIDI events "<<events<<", silence and state reload passed\n";
     std::vector<std::unique_ptr<juce::AudioPluginInstance>> instances;

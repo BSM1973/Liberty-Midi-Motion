@@ -1,2 +1,2 @@
-# VST3 host qualification
-Extend the existing actual VST3 scan and instantiation test to five sample rates through 192 kHz and eight buffer sizes through 2048. Check both audio output channels remain silent, MIDI sample offsets and eight instances. JUCE test host only, not commercial DAW certification.
+# VST3 host matrix diagnostic
+Windows failed at 44.1 kHz / 64 samples with MIDI matching but nonzero audio. Isolate fresh instances per rate/buffer pair and report left/right magnitudes. Retain the strict stereo silence check; reconfiguration behavior requires separate qualification. The failure is not considered resolved until CI passes.
