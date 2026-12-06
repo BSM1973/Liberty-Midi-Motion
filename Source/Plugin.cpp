@@ -48,6 +48,7 @@ public:
     void recordCapture(const juce::MidiBuffer& data,int samples,double tempo) noexcept {int state=captureState.load();if(state==1){chordCapture.start();captureState.store(2);state=2;}if(state==3){chordCapture.stop();captureState.store(4);return;}if(state==2&&!chordCapture.record(data,samples,traceSampleRate,tempo))captureState.store(6);}
     std::atomic<unsigned> chordWord{0};std::atomic<int> chordHumanizeAmount{8},strumGateChoice{1};
     MotionChordLearn chordLearn;
+    void armMacroLearn(int parameter) noexcept {chordLearn.cancel();performance.learnTarget.store(parameter>=0&&parameter<8?parameter:-1);}
     void armChordLearn(int parameter) noexcept {performance.learnTarget.store(-1);chordLearn.arm(parameter>=1&&parameter<=6?parameter:-1);}
     MotionChordSettings chordSettings()const noexcept{auto s=MotionChordSettings::decode(chordWord.load());s.humanizeAmount=chordHumanizeAmount.load();s.strumGateChoice=strumGateChoice.load();return s;}
     void setChord(MotionChordSettings v)noexcept{v.sanitize();chordHumanizeAmount.store(v.humanizeAmount);strumGateChoice.store(v.strumGateChoice);chordWord.store(v.pack());}
@@ -643,13 +644,13 @@ public:
                 macroDragging=true;
                 learningDrag=learn.getToggleState();
                 remember();
-                if(learningDrag){seenLearn=p.performance.learnSerial.load();p.performance.learnTarget.store(i);}
+                if(learningDrag){seenLearn=p.performance.learnSerial.load();p.armMacroLearn(i);}
             };
             m.onValueChange=[this,i] {
                 if(learningDrag||learn.getToggleState())
                 {
                     if(!learningDrag&&learn.getToggleState()&&p.performance.learnTarget.load()<0&&seenLearn==p.performance.learnSerial.load())
-                    {remember();p.performance.learnTarget.store(i);}
+                    {remember();p.armMacroLearn(i);}
                     return;
                 }
                 if(!macroDragging) remember();
@@ -2086,7 +2087,7 @@ private:
         if(result==1&&!p.performance.bypass.load())
         {
             remember();learn.setToggleState(true,juce::dontSendNotification);
-            seenLearn=p.performance.learnSerial.load();p.performance.learnTarget.store(i);
+            seenLearn=p.performance.learnSerial.load();p.armMacroLearn(i);
         }
         else if(result==2&&p.performance.routeFor(i).load()>=0)
         {

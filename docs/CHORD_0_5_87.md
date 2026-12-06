@@ -1,0 +1,2 @@
+# MIDI learn arbitration
+Cancel pending chord learn when arming macro learn, symmetrically with existing chord arm. Validate 768 combinations of channel, chord target and macro target; no change to saved mappings. CI pending.
