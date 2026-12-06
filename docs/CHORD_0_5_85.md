@@ -1,0 +1,2 @@
+# Stereo silence diagnostic candidate
+Explicitly clear each output channel using write pointers, independent of AudioBuffer cleared-state bookkeeping. Retain the strict extended VST3 test with same-instance rate/buffer reconfiguration, add left/right diagnostics and direct native instrument tests with nonzero samples on both channels. Root cause remains unconfirmed and release approval blocked until green.

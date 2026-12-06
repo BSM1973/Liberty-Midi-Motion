@@ -29,7 +29,7 @@ int main(int argc,char** argv)
     plugin->releaseResources();
     juce::MemoryBlock initial;plugin->getStateInformation(initial);
     int scenarios=0,events=0;
-    for(double rate:{44100.0,48000.0,96000.0})for(int buffer:{32,64,127,128,256,512,1024})
+    for(double rate:{44100.0,48000.0,88200.0,96000.0,192000.0})for(int buffer:{32,64,127,128,256,512,1024,2048})
     {
         plugin->setStateInformation(initial.getData(),(int)initial.getSize());
         plugin->prepareToPlay(rate,buffer);
@@ -49,8 +49,8 @@ int main(int argc,char** argv)
                     const auto m=event.getMessage();if(!m.isNoteOnOrOff())continue;++notes;
                     if(m.getChannel()==channel&&m.getNoteNumber()==note&&event.samplePosition==pos&&(phase?m.isNoteOff():m.isNoteOn()))++matched;
                 }
-                if(matched!=1||notes!=1||block.getMagnitude(0,buffer)!=0.0f)
-                {std::cerr<<"VST3 matrix rate "<<rate<<" buffer "<<buffer<<" channel "<<channel<<" phase "<<phase<<" matches "<<matched<<" notes "<<notes<<std::endl;return 9;}
+                if(matched!=1||notes!=1||(block.getMagnitude(0,buffer)!=0.0f||block.getMagnitude(1,buffer)!=0.0f))
+                {std::cerr<<"VST3 matrix rate "<<rate<<" buffer "<<buffer<<" channel "<<channel<<" phase "<<phase<<" matches "<<matched<<" notes "<<notes<<" L "<<block.getMagnitude(0,buffer)<<" R "<<block.getMagnitude(1,buffer)<<std::endl;return 9;}
                 ++events;
             }
         }

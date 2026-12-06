@@ -164,7 +164,8 @@ public:
     {
 #if defined(MOTION_VST3_INSTRUMENT)
         // The compatibility audio output never synthesizes or forwards audio.
-        audio.clear();
+        for(int ch=0;ch<audio.getNumChannels();++ch)
+            juce::FloatVectorOperations::clear(audio.getWritePointer(ch),audio.getNumSamples());
 #endif
         lastTraceSample=-1;updateTransport(audio.getNumSamples());
         for (const auto metadata : midi)
