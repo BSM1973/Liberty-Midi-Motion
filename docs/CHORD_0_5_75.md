@@ -1,0 +1,2 @@
+# Capture UI safety
+Prevent reopening an active async file chooser, reset the guard on completion/cancellation and indicate pending audio callback acknowledgement. Native UI regressions pending; actual file dialog requires manual test.
