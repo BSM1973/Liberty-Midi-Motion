@@ -1,0 +1,2 @@
+# Final consolidation candidate
+Merge green localized STRUM direction and native panic recovery with v0.5.78; retain all tests, including the simulated hour. Physical DAW and export chooser checks remain open.
