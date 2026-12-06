@@ -164,7 +164,8 @@ public:
     {
 #if defined(MOTION_VST3_INSTRUMENT)
         // The compatibility audio output never synthesizes or forwards audio.
-        audio.clear();
+        for(int ch=0;ch<audio.getNumChannels();++ch)
+            juce::FloatVectorOperations::clear(audio.getWritePointer(ch),audio.getNumSamples());
 #endif
         lastTraceSample=-1;updateTransport(audio.getNumSamples());
         for (const auto metadata : midi)
@@ -1209,7 +1210,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.84",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.86",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);

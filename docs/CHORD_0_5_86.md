@@ -1,0 +1,2 @@
+# Release candidate
+Integrate validated stereo silence fixes and both VST3 host matrices (fresh and reconfigured instances) plus native instrument checks on the green v0.5.84 base. No physical DAW approval or notarization claimed.
