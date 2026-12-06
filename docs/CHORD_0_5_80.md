@@ -1,0 +1,2 @@
+# Panic recovery
+Exercise actual processor panic while a fixed-gate strum is pending over 16 channels, four rates and four block sizes. Confirm the held root is released and no pending strum triggers after panic.
