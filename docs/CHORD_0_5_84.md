@@ -1,0 +1,2 @@
+# Gold master consolidation candidate
+Integrate validated chord instance isolation into v0.5.81. The failed extended VST3 stereo regression is explicitly excluded pending investigation, and release approval remains blocked.
