@@ -329,8 +329,11 @@ target_compile_definitions(MotionChordRawForwardQA PRIVATE JUCE_WEB_BROWSER=0 JU
 target_link_libraries(MotionChordRawForwardQA PRIVATE juce::juce_audio_basics juce::juce_recommended_config_flags)
 add_test(NAME ChordRawForwardQA COMMAND MotionChordRawForwardQA)
 
-add_executable(MotionChordPresetRangeQA Tests/MotionChordPresetRangeQA.cpp)
+juce_add_console_app(MotionChordPresetRangeQA PRODUCT_NAME "MotionChordPresetRangeQA")
+target_sources(MotionChordPresetRangeQA PRIVATE Tests/MotionChordPresetRangeQA.cpp)
 target_include_directories(MotionChordPresetRangeQA PRIVATE Source)
+target_compile_definitions(MotionChordPresetRangeQA PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+target_link_libraries(MotionChordPresetRangeQA PRIVATE juce::juce_audio_basics juce::juce_recommended_config_flags)
 add_test(NAME ChordPresetRangeQA COMMAND MotionChordPresetRangeQA)
 
 juce_add_console_app(MotionChordProjectCompatibilityQA PRODUCT_NAME "MotionChordProjectCompatibilityQA")
