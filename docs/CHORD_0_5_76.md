@@ -1,0 +1,2 @@
+# Realtime consolidation
+Merge validated v0.5.74 STRUM raw forwarding and v0.5.75 capture dialog guard on green v0.5.70. Independent of v0.5.73 correction. Native CI pending; manual chooser testing remains open.
