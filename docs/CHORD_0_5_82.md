@@ -1,2 +1,2 @@
-# VST3 host matrix diagnostic
-Windows failed at 44.1 kHz / 64 samples with MIDI matching but nonzero audio. Isolate fresh instances per rate/buffer pair and report left/right magnitudes. Retain the strict stereo silence check; reconfiguration behavior requires separate qualification. The failure is not considered resolved until CI passes.
+# Stereo silence test correction
+JUCE 8.0.6 AudioBuffer::getMagnitude(startSample,numSamples) scans all channels. The previous call getMagnitude(1,buffer) read past the valid range. Use getMagnitude(channel,0,numSamples) for diagnostic reporting and scan every sample of both channels for exact zero (including rejecting NaN). Retain full rate/buffer, MIDI offset, and instance matrices. CI validation pending.
