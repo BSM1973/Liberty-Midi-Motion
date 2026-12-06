@@ -1,5 +1,14 @@
 #include "../Source/Plugin.cpp"
 #include <iostream>
+// Check actual samples, including NaNs, without trusting the buffer's isClear hint.
+static bool motionIsSilent(const juce::AudioBuffer<float>& audio) noexcept
+{
+    for(int channel=0;channel<audio.getNumChannels();++channel)
+        for(int sample=0;sample<audio.getNumSamples();++sample)
+            if(audio.getReadPointer(channel)[sample]!=0.0f)return false;
+    return true;
+}
+
 int main(){juce::ScopedJuceInitialiser_GUI gui;unsigned cases=0;
  auto p=std::make_unique<MotionProcessor>();
  if(p->getTotalNumInputChannels()!=0||p->getTotalNumOutputChannels()!=2)return 1;
@@ -10,7 +19,7 @@ int main(){juce::ScopedJuceInitialiser_GUI gui;unsigned cases=0;
  for(int c=0;c<2;++c)for(int i=0;i<block;++i)audio.setSample(c,i,(c==0?.25f:-.5f));
  midi.clear();midi.addEvent(phase?juce::MidiMessage::noteOff(1,60):juce::MidiMessage::noteOn(1,60,(juce::uint8)100),block/2);
  p->processBlock(audio,midi);
- for(int c=0;c<2;++c)if(audio.getMagnitude(c,block)!=0.0f){std::cerr<<rate<<" "<<block<<" "<<phase<<" "<<c<<" "<<audio.getMagnitude(c,block)<<"\n";return 2;}
+ for(int c=0;c<2;++c)if(!motionIsSilent(audio)){std::cerr<<rate<<" "<<block<<" "<<phase<<" "<<c<<" "<<audio.getMagnitude(c,0,block)<<"\n";return 2;}
  }
  p->releaseResources();++cases;
  }std::cout<<cases<<" direct instrument stereo clear configurations\n";return 0;}

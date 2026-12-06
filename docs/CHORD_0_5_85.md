@@ -1,2 +1,2 @@
-# Stereo silence diagnostic candidate
-Explicitly clear each output channel using write pointers, independent of AudioBuffer cleared-state bookkeeping. Retain the strict extended VST3 test with same-instance rate/buffer reconfiguration, add left/right diagnostics and direct native instrument tests with nonzero samples on both channels. Root cause remains unconfirmed and release approval blocked until green.
+# Stereo silence test correction
+JUCE 8.0.6 AudioBuffer::getMagnitude(startSample,numSamples) scans all channels. The previous call getMagnitude(1,buffer) read past the valid range. Use getMagnitude(channel,0,numSamples) for diagnostic reporting and scan every sample of both channels for exact zero (including rejecting NaN). Retain full rate/buffer, MIDI offset, and instance matrices. CI validation pending.

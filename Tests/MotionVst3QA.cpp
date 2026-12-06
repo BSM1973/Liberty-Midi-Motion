@@ -1,5 +1,14 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <iostream>
+// Check actual samples, including NaNs, without trusting the buffer's isClear hint.
+static bool motionIsSilent(const juce::AudioBuffer<float>& audio) noexcept
+{
+    for(int channel=0;channel<audio.getNumChannels();++channel)
+        for(int sample=0;sample<audio.getNumSamples();++sample)
+            if(audio.getReadPointer(channel)[sample]!=0.0f)return false;
+    return true;
+}
+
 int main(int argc,char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -22,7 +31,7 @@ int main(int argc,char** argv)
     midi.addEvent(juce::MidiMessage::noteOn(1,60,(juce::uint8)100),17);
     plugin->processBlock(audio,midi);
     bool on=false;for(auto event:midi)on|=event.getMessage().isNoteOn()&&event.getMessage().getNoteNumber()==60&&event.samplePosition==17;
-    if(!on||audio.getMagnitude(0,256)!=0.0f){std::cerr<<"VST3 note-on / silent output mismatch\n";return 7;}
+    if(!on||!motionIsSilent(audio)){std::cerr<<"VST3 note-on / silent output mismatch\n";return 7;}
     midi.clear();midi.addEvent(juce::MidiMessage::noteOff(1,60),37);plugin->processBlock(audio,midi);
     bool off=false;for(auto event:midi)off|=event.getMessage().isNoteOff()&&event.getMessage().getNoteNumber()==60&&event.samplePosition==37;
     if(!off){std::cerr<<"VST3 missing note-off\n";return 8;}
@@ -49,8 +58,8 @@ int main(int argc,char** argv)
                     const auto m=event.getMessage();if(!m.isNoteOnOrOff())continue;++notes;
                     if(m.getChannel()==channel&&m.getNoteNumber()==note&&event.samplePosition==pos&&(phase?m.isNoteOff():m.isNoteOn()))++matched;
                 }
-                if(matched!=1||notes!=1||(block.getMagnitude(0,buffer)!=0.0f||block.getMagnitude(1,buffer)!=0.0f))
-                {std::cerr<<"VST3 matrix rate "<<rate<<" buffer "<<buffer<<" channel "<<channel<<" phase "<<phase<<" matches "<<matched<<" notes "<<notes<<" L "<<block.getMagnitude(0,buffer)<<" R "<<block.getMagnitude(1,buffer)<<std::endl;return 9;}
+                if(matched!=1||notes!=1||!motionIsSilent(block))
+                {std::cerr<<"VST3 matrix rate "<<rate<<" buffer "<<buffer<<" channel "<<channel<<" phase "<<phase<<" matches "<<matched<<" notes "<<notes<<" L "<<block.getMagnitude(0,0,buffer)<<" R "<<block.getMagnitude(1,0,buffer)<<std::endl;return 9;}
                 ++events;
             }
         }
@@ -71,7 +80,7 @@ int main(int argc,char** argv)
         midi.addEvent(juce::MidiMessage::noteOn(ch,note,(juce::uint8)100),i);
         instance.processBlock(block,midi);
         int matched=0;for(auto ev:midi)if(ev.getMessage().isNoteOn()){if(ev.getMessage().getNoteNumber()!=note||ev.getMessage().getChannel()!=ch||ev.samplePosition!=i)return 11;++matched;}
-        if(matched!=1||block.getMagnitude(0,128)!=0.0f)return 12;
+        if(matched!=1||!motionIsSilent(block))return 12;
         midi.clear();midi.addEvent(juce::MidiMessage::noteOff(ch,note),127);instance.processBlock(block,midi);
         matched=0;for(auto ev:midi)if(ev.getMessage().isNoteOff()){if(ev.getMessage().getNoteNumber()!=note||ev.getMessage().getChannel()!=ch||ev.samplePosition!=127)return 13;++matched;}
         if(matched!=1)return 14;
