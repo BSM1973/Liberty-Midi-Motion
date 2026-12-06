@@ -1,0 +1,2 @@
+# VST3 host qualification
+Extend the existing actual VST3 scan and instantiation test to five sample rates through 192 kHz and eight buffer sizes through 2048. Check both audio output channels remain silent, MIDI sample offsets and eight instances. JUCE test host only, not commercial DAW certification.
