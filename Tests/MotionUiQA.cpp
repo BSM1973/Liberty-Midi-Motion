@@ -1052,6 +1052,17 @@ int main(int argc,char** argv)
         {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 303;stream.flush();}
         if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 304;
     }
+    // Inspect native routing-specific geometry at every supported test size and language.
+    for(int route:{1,2})for(int i=0;i<6;++i)for(bool fr:{true,false}){
+        MotionChordSettings chord{true,14,1,1};chord.route=route;captureProcessor.setChord(chord);
+        auto a=captureProcessor.arpSettings();a.enabled=route==1;captureProcessor.setArp(a);
+        auto s=captureProcessor.seqSettings();s.enabled=route==2;captureProcessor.setSeq(s);
+        juce::String report;if(!editor.qualifyChord(widths[i],heights[i],fr,report,scales[i])){std::cerr<<report.toStdString();return 306;}
+        auto image=editor.createComponentSnapshot(editor.getLocalBounds());if(!motionHasVisibleContent(image))return 307;
+        auto file=dir.getChildFile(juce::String(labels[i])+"-"+(fr?"fr":"en")+(route==1?"-chord-arp.png":"-seq-chord.png"));
+        {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 308;stream.flush();}
+        if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 309;
+    }
     std::cout<<"Native child geometry checks and PNG captures: "<<total<<"; plus 12 matrix and 4 context-menu item-render images\n";
     return total==24?0:6;
 }

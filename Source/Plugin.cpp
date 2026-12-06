@@ -1209,7 +1209,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.70",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.73",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -1353,7 +1353,7 @@ public:
         for(auto* c:{&chordType,&chordInv,&chordVoice,&chordProgression,&chordTonic,&chordMode,&chordPreset,&chordRoute,&chordDuration,&chordStrumSpeed,&chordStrumDirection,&chordStrumGate,&chordHumanizeDepth,&chordLearnParam})if(!motionCheckComboText(*c,report)||!motionCheckComboOptions(*c,report))return false;
         std::array<juce::Component*,20> controls{{&chordType,&chordInv,&chordVoice,&chordProgression,&chordTonic,&chordMode,&chordPreset,&chordRoute,&chordDuration,&chordStrumSpeed,&chordStrumDirection,&chordStrumGate,&chordHumanizeDepth,&chordLearnParam,&chordOn,&chordPlay,&chordHumanize,&chordVoiceLead,&chordStrum,&chordLearnButton}};
         for(std::size_t i=0;i<controls.size();++i){auto* a=controls[i];if(!a->isVisible()||a->getWidth()<16||a->getHeight()<12||!getLocalBounds().contains(a->getBounds())){report+="Chord control geometry: "+a->getName();return false;}for(std::size_t j=0;j<i;++j)if(a->getBounds().intersects(controls[j]->getBounds())){report+="Chord control overlap";return false;}for(auto* b:{&chordCaptureButton,&chordExportButton})if(a->getBounds().intersects(b->getBounds())){report+="Chord capture overlap";return false;}}
-        if(!chordCaptureButton.isVisible()||!chordExportButton.isVisible()||chordCaptureButton.getBounds().intersects(chordExportButton.getBounds())){report+="Chord capture geometry";return false;}
+        if(!chordCaptureButton.isVisible()||!chordExportButton.isVisible()||chordCaptureButton.getWidth()<16||chordCaptureButton.getHeight()<12||chordExportButton.getWidth()<16||chordExportButton.getHeight()<12||!getLocalBounds().contains(chordCaptureButton.getBounds())||!getLocalBounds().contains(chordExportButton.getBounds())||chordCaptureButton.getBounds().intersects(chordExportButton.getBounds())){report+="Chord capture geometry";return false;}
         return true;
     }
 private:
