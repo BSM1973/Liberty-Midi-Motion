@@ -1,0 +1,2 @@
+# Native simulated hour
+337,500 native processor calls at 48 kHz and 512 samples (one hour of sample time, accelerated, not wall-clock). Change chord type and channel, exercise humanization and voice leading, check output balance and timestamps. Physical DAW soak remains open.
