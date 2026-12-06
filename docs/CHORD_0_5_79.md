@@ -1,0 +1,2 @@
+# Direction localization
+French HAUT/BAS and English UP/DOWN, update existing item labels without resetting selection. Extend native graphical tests to assert correct language. Physical visual approval remains open.
