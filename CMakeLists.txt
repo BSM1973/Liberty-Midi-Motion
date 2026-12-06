@@ -393,3 +393,5 @@ target_link_libraries(MotionInstrumentSilenceQA PRIVATE juce::juce_audio_utils j
 add_test(NAME InstrumentSilenceQA COMMAND MotionInstrumentSilenceQA)
 
 add_test(NAME NativeVST3Fresh COMMAND MotionVst3QA "${CMAKE_BINARY_DIR}/LibertyMidiMotion_artefacts/$<CONFIG>/VST3/Liberty MIDI Motion.vst3" fresh)
+
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/archive-host-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:MotionVst3QA>")
