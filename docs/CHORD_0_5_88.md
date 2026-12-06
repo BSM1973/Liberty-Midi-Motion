@@ -1,0 +1,2 @@
+# Packaging QA
+Verify archive roundtrip, macOS ad-hoc signatures, binary presence, Windows extracted binary SHA256 and ZIP SHA256 manifests. This branch builds v0.5.84; it is not notarized or a commercial installer.
