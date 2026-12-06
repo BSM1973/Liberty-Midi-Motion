@@ -1,0 +1,2 @@
+# Combined master candidate
+Merge green v0.5.76 raw strum and capture UI safety with v0.5.73 native qualification and v0.5.77 simulated hour. Preserve JUCE target dependencies. Physical host and file chooser testing remain open.
