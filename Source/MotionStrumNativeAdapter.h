@@ -17,12 +17,17 @@ public:
  for(auto event:midi){
  const int pos=std::clamp(event.samplePosition,cursor,samples-1);
  queue.process(pos-cursor,emit);cursor=pos;
- const auto m=event.getMessage();
- if(m.isAllNotesOff()||m.isAllSoundOff()){queue.panic(emit);scratch.addEvent(m,pos);}
- else if(m.isNoteOn()){
- auto plan=motionChordTiming(motionBuildChord(m.getNoteNumber(),s),spacing,descending,m.getVelocity(),0,0,0);
- if(!queue.schedule(plan,m.getChannel(),std::max(1,gate)))dropped=true;
- }else if(!m.isNoteOff())scratch.addEvent(m,pos);
+ const auto* d=event.data;const auto n=event.numBytes;
+ if(n==3&&d!=nullptr){
+ const auto kind=d[0]&0xf0u;const int ch=(d[0]&15u)+1;
+ if(kind==0xb0u&&(d[1]==120||d[1]==123)){queue.panic(emit);scratch.addEvent(d,n,pos);continue;}
+ if(kind==0x90u&&d[2]!=0){
+ auto plan=motionChordTiming(motionBuildChord(d[1],s),spacing,descending,d[2],0,0,0);
+ if(!queue.schedule(plan,ch,std::max(1,gate)))dropped=true;continue;
+ }
+ if(kind==0x80u||kind==0x90u)continue;
+ }
+ scratch.addEvent(d,n,pos);
  }
  queue.process(samples-cursor,emit);midi.swapWith(scratch);
  }
