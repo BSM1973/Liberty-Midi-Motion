@@ -170,7 +170,7 @@ public:
             e.state.channel=xml->getIntAttribute("channel",1);e.state.bypass=xml->getBoolAttribute("bypass");
             e.state.sync.internal=xml->getBoolAttribute("internal",false);e.state.sync.bpm100=xml->getIntAttribute("bpm100",12000);e.state.sync.signature=xml->getIntAttribute("signature",44);e.state.sync.division=xml->getIntAttribute("division",16);
             e.state.arp=MotionArpSettings::decode(xml->getIntAttribute("arp",MotionArpSettings{}.pack()),xml->getIntAttribute("arpDynamics",MotionArpSettings{}.dynamicsPack()));
-            e.state.outputFeel=MotionOutputFeel::sanitize(xml->getIntAttribute("outputFeel",0));e.state.arpBank=motionReadArpBank(*xml);e.state.seq=motionReadSeq(*xml);e.state.seqBank=motionReadSeqBank(*xml,e.state.seq);e.state.chord=MotionChordSettings::decode((unsigned)xml->getIntAttribute("chord",0));e.state.chord.humanizeAmount=std::clamp(xml->getIntAttribute("chordHumanizeAmount",8),0,32);e.state.chord.strumGateChoice=std::clamp(xml->getIntAttribute("strumGateChoice",1),0,3);
+            e.state.outputFeel=MotionOutputFeelSettings::sanitize(xml->getIntAttribute("outputFeel",0));e.state.arpBank=motionReadArpBank(*xml);e.state.seq=motionReadSeq(*xml);e.state.seqBank=motionReadSeqBank(*xml,e.state.seq);e.state.chord=MotionChordSettings::decode((unsigned)xml->getIntAttribute("chord",0));e.state.chord.humanizeAmount=std::clamp(xml->getIntAttribute("chordHumanizeAmount",8),0,32);e.state.chord.strumGateChoice=std::clamp(xml->getIntAttribute("strumGateChoice",1),0,3);
             e.state.sanitize();entries.push_back(e);
         }
         favorites.clear();
