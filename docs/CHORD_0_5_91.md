@@ -1,0 +1,2 @@
+# Release integration qualification
+Integrate the independently green v0.5.89 MIDI learn arbitration and v0.5.90 archive roundtrip on a dedicated QA branch. Keep the full CTest suite, native AU validation, archive integrity and extracted VST3 host tests. No promotion to main or commercial certification until the combined macOS ARM64 and Windows x64 CI is green. Physical DAW tests and commercial signing/notarization remain open.
