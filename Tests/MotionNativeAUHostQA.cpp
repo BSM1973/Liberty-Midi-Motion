@@ -16,7 +16,7 @@ int main()
     if(!named)return 3;
     UInt32 version=0;if(AudioComponentGetVersion(component,&version)!=noErr)return 4;
     std::cout<<"Registered component: "<<label<<" | version "<<((version>>16)&255)<<"."<<((version>>8)&255)<<"."<<(version&255)<<"\n";
-    if(version!=((5u<<8)|101u))return 5;
+    if(version!=((5u<<8)|102u))return 5;
     for(int pass=0;pass<3;++pass)
     {
         AudioUnit au=nullptr;auto status=AudioComponentInstanceNew(component,&au);
