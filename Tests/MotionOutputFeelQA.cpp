@@ -1,0 +1,18 @@
+#include "../Source/Plugin.cpp"
+#include <iostream>
+int main()
+{
+ juce::ScopedJuceInitialiser_GUI gui;MotionOutputFeel e;e.prepare();juce::MidiBuffer m;int count=0;
+ for(int mode=1;mode<=8;++mode)for(int root=0;root<12;++root)for(int note=0;note<128;++note)
+ {
+  int w=root|(mode<<4)|(16<<8);m.clear();m.addEvent(juce::MidiMessage::noteOn(1,note,(juce::uint8)80),7);e.process(m,w,false);
+  auto msg=(*m.begin()).getMessage();const int target=MotionOutputFeel::quantize(note,w);if(!msg.isNoteOn()||msg.getNoteNumber()!=target||!MotionOutputFeel::allowed(target,w)||msg.getVelocity()<64||msg.getVelocity()>96)return 1;
+  m.clear();m.addEvent(juce::MidiMessage::noteOff(1,note),11);e.process(m,0,true);if((*m.begin()).getMessage().getNoteNumber()!=target||!(*m.begin()).getMessage().isNoteOff())return 2;
+  ++count;
+ }
+ auto p=std::make_unique<MotionProcessor>();p->prepareToPlay(48000,64);p->outputFeelWord.store(1<<4);
+ juce::AudioBuffer<float> a(1,64);m.clear();m.addEvent(juce::MidiMessage::noteOn(1,61,(juce::uint8)100),5);p->processBlock(a,m);bool on=false;for(auto event:m)on|=event.getMessage().isNoteOn()&&event.getMessage().getNoteNumber()==60&&event.samplePosition==5;if(!on)return 3;
+ p->outputFeelWord.store(0);m.clear();m.addEvent(juce::MidiMessage::noteOff(1,61),6);p->processBlock(a,m);bool off=false;for(auto event:m)off|=event.getMessage().isNoteOff()&&event.getMessage().getNoteNumber()==60;if(!off)return 4;
+ p->outputFeelWord.store(3|(2<<4)|(12<<8));juce::MemoryBlock state;p->getStateInformation(state);p->outputFeelWord.store(0);p->setStateInformation(state.getData(),int(state.getSize()));if(p->outputFeelWord.load()!=(3|(2<<4)|(12<<8)))return 5;
+ std::cout<<count<<" scale and velocity cases, held release and project roundtrip\n";return 0;
+}

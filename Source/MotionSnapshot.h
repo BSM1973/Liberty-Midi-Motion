@@ -4,12 +4,13 @@
 #include "MotionArpSettings.h"
 #include "MotionSeqSettings.h"
 #include "MotionChordEngine.h"
+#include "MotionOutputFeel.h"
 // Presets intentionally represent only parameters implemented at this stage.
 struct MotionSnapshot
 {
     PerformanceState::Values values=PerformanceState::defaults;
     PerformanceState::Values routes{-1,-1,-1,-1};
-    int channel=1;
+    int channel=1;int outputFeel=0;
     bool bypass=false;
     MotionSyncSettings sync;
     MotionArpSettings arp;
@@ -21,11 +22,11 @@ struct MotionSnapshot
     PerformanceState::Values maps{PerformanceState::defaultMap,PerformanceState::defaultMap,PerformanceState::defaultMap,PerformanceState::defaultMap};
     PerformanceState::Values globals=PerformanceState::globalDefaults,globalRoutes{-1,-1,-1,-1};
     bool operator==(const MotionSnapshot& o) const noexcept
-    { return values==o.values && routes==o.routes && channel==o.channel && bypass==o.bypass && globals==o.globals && globalRoutes==o.globalRoutes && sync==o.sync && maps==o.maps && matrix==o.matrix && arp==o.arp && arpBank==o.arpBank && seq==o.seq && seqBank==o.seqBank && chord.pack()==o.chord.pack() && chord.humanizeAmount==o.chord.humanizeAmount && chord.strumGateChoice==o.chord.strumGateChoice; }
+    { return outputFeel==o.outputFeel && values==o.values && routes==o.routes && channel==o.channel && bypass==o.bypass && globals==o.globals && globalRoutes==o.globalRoutes && sync==o.sync && maps==o.maps && matrix==o.matrix && arp==o.arp && arpBank==o.arpBank && seq==o.seq && seqBank==o.seqBank && chord.pack()==o.chord.pack() && chord.humanizeAmount==o.chord.humanizeAmount && chord.strumGateChoice==o.chord.strumGateChoice; }
     bool operator!=(const MotionSnapshot& o) const noexcept {return !(*this==o);}
     void sanitize() noexcept
     {
-        channel=std::clamp(channel,1,16);sync.sanitize();arp.sanitize();seq.sanitize();chord.sanitize();for(int i=0;i<16;++i)seqBank[i]=motionSeqStored(seqBank[i],i);seqBank[seq.slot]=motionSeqStored(seq,seq.slot);for(auto& pattern:arpBank)pattern.sanitize();
+        outputFeel=MotionOutputFeel::sanitize(outputFeel);channel=std::clamp(channel,1,16);sync.sanitize();arp.sanitize();seq.sanitize();chord.sanitize();for(int i=0;i<16;++i)seqBank[i]=motionSeqStored(seqBank[i],i);seqBank[seq.slot]=motionSeqStored(seq,seq.slot);for(auto& pattern:arpBank)pattern.sanitize();
         for(int i=0;i<4;++i){maps[i]=PerformanceState::sanitizeMap(maps[i]);const int d=PerformanceState::destination(maps[i]);if(d>0)for(int j=0;j<i;++j)if(PerformanceState::destination(maps[j])==d)maps[j]=PerformanceState::defaultMap;}
         for(int d=0;d<4;++d){matrix[d]=PerformanceState::sanitizeRoute(matrix[d]);if(matrix[d])for(int i=0;i<4;++i)if(PerformanceState::destination(maps[i])==d+1)maps[i]=PerformanceState::defaultMap;}
         for(int i=0;i<4;++i)
