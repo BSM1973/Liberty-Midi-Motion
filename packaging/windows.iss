@@ -1,7 +1,7 @@
 [Setup]
 AppId=LibertyMusicSoftware.LibertyMidiMotion
 AppName=Liberty MIDI Motion
-AppVersion=0.5.96
+AppVersion=0.5.101
 AppPublisher=Liberty Music Software
 DefaultDirName={commoncf64}\VST3
 DisableDirPage=yes
@@ -11,7 +11,7 @@ ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 UninstallFilesDir={commonappdata}\Liberty Music Software\Liberty MIDI Motion
 OutputDir=..\installers
-OutputBaseFilename=Liberty-MIDI-Motion-Windows-x64-v0.5.96-QA
+OutputBaseFilename=Liberty-MIDI-Motion-Windows-x64-v0.5.101-QA
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

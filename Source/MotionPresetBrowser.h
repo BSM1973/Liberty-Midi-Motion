@@ -114,7 +114,15 @@ public:
         if(!toggleFavorite(index)||!isFavorite(index)){report+="Header favorite restore";return false;}
         search.setText("nonexistent QA entry",false);refresh();
         if(!visible.empty()||loadButton.isEnabled()){report+="Empty result";return false;}
-        return true;
+        // Old user preset without outputFeel must load with the new processing disabled.
+        juce::XmlElement legacy("MotionPreset");legacy.setAttribute("name","QA legacy preset");legacy.setAttribute("channel",7);legacy.setAttribute("v0",83);legacy.setAttribute("r0",74);
+        auto legacyFile=directory().getChildFile("qa-legacy.motionpreset");
+        if(!legacy.writeTo(legacyFile)){report+="Legacy preset fixture write";return false;}
+        open();bool legacyFound=false;
+        for(int i=0;i<count();++i)if(presetId(i)=="qa-legacy"){auto old=presetState(i);legacyFound=old.outputFeel==0&&old.channel==7&&old.values[0]==83&&old.routes[0]==74;break;}
+        if(!legacyFound){report+="Legacy preset migration";return false;}
+        if(!legacyFile.deleteFile()){report+="Legacy fixture cleanup";return false;}
+        open();return true;
     }
     bool qualify(juce::String& report) const {return motionCheckChildren(*this,report)&&motionCheckButtonText(*this,report)&&motionCheckComboText(filter,report)&&motionCheckComboOptions(filter,report)&&detail.getHeight()>=64;}
     std::function<void()> close;

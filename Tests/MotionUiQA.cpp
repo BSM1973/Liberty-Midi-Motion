@@ -1071,7 +1071,8 @@ int main(int argc,char** argv)
         {juce::FileOutputStream stream(file);juce::PNGImageFormat png;if(!stream.openedOk()||!png.writeImageToStream(image,stream))return 312;stream.flush();}
         if(!motionHasVisibleContent(juce::ImageFileFormat::loadFrom(file)))return 313;
     }
-    for(bool fr:{true,false}){juce::String report;if(!editor.qualifyUI(1200,750,fr,false,report)||!editor.qualifyAllTabsWorkflow(report)){std::cerr<<"All tabs workflow: "<<report.toStdString();return 314;}}
+    for(int i=0;i<6;++i)for(bool fr:{true,false}){juce::String report;if(!editor.qualifyUI(widths[i],heights[i],fr,false,report,scales[i])||!editor.qualifyAllTabsWorkflow(report)){std::cerr<<"All tabs workflow "<<labels[i]<<" "<<(fr?"FR":"EN")<<": "<<report.toStdString();return 314;}}
+    std::cout<<"All seven tab callbacks qualified at six sizes in FR/EN (84 page visits minimum)\n";
     std::cout<<"Native child geometry checks and PNG captures: "<<total<<"; plus 12 matrix and 4 context-menu item-render images\n";
     return total==24?0:6;
 }
