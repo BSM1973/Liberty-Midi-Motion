@@ -119,15 +119,6 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$installed/Contents/Info.plist")" = "0.5.102"
           clang++ -std=c++17 -arch arm64 -mmacosx-version-min=13.0 Tests/MotionNativeAUHostQA.cpp -framework AudioToolbox -framework AudioUnit -framework CoreFoundation -framework CoreMIDI -o build/MotionNativeAUHostQA
           build/MotionNativeAUHostQA | tee build/motion-ui-qa/au-native-host.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: midi-motion-ui-${{ matrix.os }}
-          path: |
-            build/motion-ui-qa/*.png
-            build/motion-ui-qa/*.csv
-            build/motion-ui-qa/au-*.txt
-          if-no-files-found: warn
       - name: Package macOS formats separately
         if: runner.os == 'macOS'
         shell: bash
@@ -273,3 +264,12 @@ jobs:
           name: Liberty-MIDI-Motion-v0.5.102-macOS-ARM64-PKG-QA
           path: installers/
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: midi-motion-ui-${{ matrix.os }}
+          path: |
+            build/motion-ui-qa/*.png
+            build/motion-ui-qa/*.csv
+            build/motion-ui-qa/au-*.txt
+          if-no-files-found: warn
