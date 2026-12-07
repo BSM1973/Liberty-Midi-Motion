@@ -69,5 +69,10 @@ int main()
     multi.removeDestination(0,0);if(multi.owner(0)!=-1||multi.owner(3)!=0)return 36;
     MotionSnapshot matrixState;matrixState.matrix=multi.matrixSnapshot();matrixState.sanitize();
     if(matrixState.matrix!=multi.matrixSnapshot())return 37;
+    MotionSnapshot feelState;feelState.outputFeel=3|(2<<4)|(12<<8);feelState.sanitize();
+    if(feelState.outputFeel!=(3|(2<<4)|(12<<8))||feelState==MotionSnapshot{})return 38;
+    feelState.outputFeel=-1;feelState.sanitize();if(feelState.outputFeel!=0)return 39;
+    for(int mode=0;mode<=8;++mode)for(int root=0;root<12;++root)for(int note=0;note<128;++note)
+    {const int word=root|(mode<<4);const int n=MotionOutputFeelSettings::quantize(note,word);if(n<0||n>127||!MotionOutputFeelSettings::allowed(n,word))return 40;}
     return 0;
 }
