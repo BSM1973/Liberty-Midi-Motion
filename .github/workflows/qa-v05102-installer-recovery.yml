@@ -1,0 +1,66 @@
+name: QA v0.5.102 Installer Recovery
+on:
+  push:
+    branches:
+      - qa/v05102-installer-recovery
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            name: macOS ARM64
+            arch: '-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0'
+          - os: windows-2022
+            name: Windows x64
+            arch: '-A x64'
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.arch }}
+      - name: Foundation dependency preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build build --config Release --target MotionTests --parallel 2
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error -R MidiFoundation
+      - name: Compile
+        run: cmake --build build --config Release --parallel 2
+      - name: Ad hoc sign macOS test binaries
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash packaging/qa-sign-macos.sh
+      - name: Test full regression suite
+        shell: bash
+        run: |
+          mkdir -p build/motion-ui-qa
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
+      - name: Build and verify Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/qa-installer-windows.ps1
+      - name: Build and verify macOS installer
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash packaging/qa-installer-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Liberty-MIDI-Motion-v0.5.102-installer-QA-${{ matrix.os }}
+          path: installers/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: midi-motion-ui-${{ matrix.os }}
+          path: |
+            build/motion-ui-qa/*.png
+            build/motion-ui-qa/*.csv
+            build/motion-ui-qa/au-*.txt
+          if-no-files-found: warn
