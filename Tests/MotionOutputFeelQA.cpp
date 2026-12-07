@@ -10,6 +10,9 @@ int main()
   m.clear();m.addEvent(juce::MidiMessage::noteOff(1,note),11);e.process(m,0,true);if((*m.begin()).getMessage().getNoteNumber()!=target||!(*m.begin()).getMessage().isNoteOff())return 2;
   ++count;
  }
+ // Independent musical oracle: compare actual scale membership against interval lists.
+ const int expected[9][12]={{0,1,2,3,4,5,6,7,8,9,10,11},{0,2,4,5,7,9,11,-1,-1,-1,-1,-1},{0,2,3,5,7,8,10,-1,-1,-1,-1,-1},{0,2,4,7,9,-1,-1,-1,-1,-1,-1,-1},{0,3,5,7,10,-1,-1,-1,-1,-1,-1,-1},{0,2,3,5,7,9,10,-1,-1,-1,-1,-1},{0,2,4,5,7,9,10,-1,-1,-1,-1,-1},{0,2,3,5,7,8,11,-1,-1,-1,-1,-1},{0,3,5,6,7,10,-1,-1,-1,-1,-1,-1}};
+ for(int mode=0;mode<9;++mode)for(int root=0;root<12;++root)for(int note=0;note<128;++note){bool allowed=false;for(int interval:expected[mode])if(interval>=0&&interval==(note-root+120)%12)allowed=true;if(MotionOutputFeel::allowed(note,root|(mode<<4))!=allowed)return 12;}
  // Two distinct sources converge on C: one onset and one final release, even across bypass changes.
  for(int ch=1;ch<=16;++ch)
  {

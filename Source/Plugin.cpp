@@ -1215,7 +1215,7 @@ public:
         g.drawFittedText("IN " + juce::String((juce::int64)p.monitor.inputEvents.load()) +
                          "   OUT " + juce::String((juce::int64)p.monitor.outputEvents.load()),
                          status.removeFromLeft(status.getWidth()/3),juce::Justification::centredLeft,1);
-        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.97",status,juce::Justification::centredRight,1);
+        g.drawFittedText("LIBERTY MUSIC SOFTWARE  |  v0.5.99",status,juce::Justification::centredRight,1);
         auto right = foot.removeFromRight(foot.getWidth()*15/100);
         g.drawFittedText(tr("CANAL MIDI","MIDI CHANNEL"),right.removeFromTop(15),juce::Justification::centred,1);
         auto macroArea=foot.removeFromRight(foot.getWidth()*23/85);
@@ -1290,7 +1290,7 @@ private:
             const int w=p.outputFeelWord.load();auto keys=r.removeFromTop(juce::jmax(28,r.getHeight()-28));
             const char* labels[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
             for(int n=0;n<12;++n){auto key=keys.removeFromLeft(keys.getWidth()/(12-n)).reduced(2);bool on=MotionOutputFeel::allowed(n,w);g.setColour(juce::Colour(on?0xff32c5d5:0xff202c38));g.fillRoundedRectangle(key.toFloat(),4);g.setColour(juce::Colour(on?0xff101821:0xffaebdc9));g.drawFittedText(labels[n],key,juce::Justification::centred,1);}
-            g.setColour(juce::Colour(0xffaebdc9));g.drawFittedText(tr("OFF : aucune correction | Note la plus proche, vers le bas en cas d'egalite","OFF: no correction | Nearest note, downward on ties"),r,juce::Justification::centredLeft,1);
+            g.setColour(juce::Colour(0xffaebdc9));g.drawFittedText(tr("OFF : aucune correction | Note la plus proche, vers le bas en cas d'égalité","OFF: no correction | Nearest note, downward on ties"),r,juce::Justification::centredLeft,1);
         }
         else
         {
@@ -1300,6 +1300,42 @@ private:
         }
     }
 public:
+    bool qualifyAllTabsWorkflow(juce::String& report)
+    {
+        const auto initial=snapshot();
+        auto check=[&](bool ok,const char* msg){if(!ok)report+=juce::String(msg)+"\n";return ok;};
+        auto visit=[&](int page){tabs[page].setToggleState(true,juce::dontSendNotification);tabs[page].onClick();return active==page&&tabs[page].getToggleState()&&motionCheckChildren(*this,report)&&motionCheckButtonText(*this,report);};
+        browser.setVisible(false);arpEditOpen=false;matrixOpen=false;
+        for(int page=0;page<7;++page)
+        {
+            if(!check(visit(page),"Tab navigation / geometry"))return false;
+            const bool functional=page==0?globalKnobs[0].isVisible():page==1?arpOn.isVisible():page==2?seqOn.isVisible():page==3?chordOn.isVisible():page==4?scaleTonic.isVisible()&&scaleType.isVisible():page==5?humanAmount.isVisible()&&globalKnobs[1].isVisible():matrixOwners[0].isVisible()&&matrixCurves[3].isVisible();
+            if(!check(functional,"Missing functional page controls"))return false;
+        }
+        if(!visit(4))return false;
+        scaleTonic.setSelectedId(3,juce::dontSendNotification);scaleTonic.onChange();
+        scaleType.setSelectedId(2,juce::dontSendNotification);scaleType.onChange();
+        if(!check(MotionOutputFeel::root(p.outputFeelWord.load())==2&&MotionOutputFeel::mode(p.outputFeelWord.load())==1,"Scale GUI binding"))return false;
+        if(!visit(5))return false;
+        humanAmount.setValue(19,juce::dontSendNotification);humanAmount.onValueChange();
+        if(!check(MotionOutputFeel::amount(p.outputFeelWord.load())==19,"Humanizer GUI binding"))return false;
+        const auto edited=snapshot();historyStep(undoHistory,redoHistory);
+        if(!check(MotionOutputFeel::amount(p.outputFeelWord.load())!=19,"Humanizer undo"))return false;
+        historyStep(redoHistory,undoHistory);
+        if(!check(snapshot()==edited,"Humanizer redo"))return false;
+        if(!visit(6))return false;
+        matrixOwners[0].setSelectedId(1,juce::dontSendNotification);matrixOwners[0].onChange();
+        matrixOwners[0].setSelectedId(3,juce::dontSendNotification);matrixOwners[0].onChange();
+        matrixLow[0].setValue(12,juce::dontSendNotification);matrixLow[0].onValueChange();
+        matrixHigh[0].setValue(100,juce::dontSendNotification);matrixHigh[0].onValueChange();
+        matrixCurves[0].setSelectedId(2,juce::dontSendNotification);matrixCurves[0].onChange();
+        if(!check(p.performance.routeAt(0)==PerformanceState::makeRoute(1,12,100,1),"Dedicated modulation tab binding"))return false;
+        const auto saved=snapshot();juce::MemoryBlock state;p.getStateInformation(state);apply(initial);p.setStateInformation(state.getData(),int(state.getSize()));refreshAux();refreshMatrix();
+        if(!check(snapshot()==saved,"All module project roundtrip"))return false;
+        if(!visit(0))return false;
+        if(!check(!matrixOwners[0].isVisible()&&!humanAmount.isVisible()&&!scaleTonic.isVisible()&&globalKnobs[0].isVisible(),"Return to home visibility"))return false;
+        apply(initial);undoHistory.clear();redoHistory.clear();timerCallback();return true;
+    }
     bool qualifyAux(int page,int w,int h,bool fr,juce::String& report,int scaleChoice=100)
     {
         active=page;tabs[page].setToggleState(true,juce::dontSendNotification);if(!qualifyUI(w,h,fr,false,report,scaleChoice))return false;

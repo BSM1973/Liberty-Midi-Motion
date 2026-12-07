@@ -1,0 +1,2 @@
+# Complete modules validation
+Based on green v0.5.98 safety branch (product v0.5.97). Bump product to v0.5.99. Exercise actual tab callbacks for all seven pages in FR/EN, direct auxiliary controls, undo/redo, state roundtrip and return to home. Independently validate all scale interval sets across roots and notes. No packaging or signing until both native CI platforms pass. Physical AU host compatibility is still open.
