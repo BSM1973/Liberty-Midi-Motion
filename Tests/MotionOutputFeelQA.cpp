@@ -10,6 +10,18 @@ int main()
   m.clear();m.addEvent(juce::MidiMessage::noteOff(1,note),11);e.process(m,0,true);if((*m.begin()).getMessage().getNoteNumber()!=target||!(*m.begin()).getMessage().isNoteOff())return 2;
   ++count;
  }
+ // Two distinct sources converge on C: one onset and one final release, even across bypass changes.
+ for(int ch=1;ch<=16;++ch)
+ {
+  e.prepare();m.clear();m.addEvent(juce::MidiMessage::noteOn(ch,60,(juce::uint8)100),0);m.addEvent(juce::MidiMessage::noteOn(ch,61,(juce::uint8)100),1);e.process(m,16,false);
+  if(m.getNumEvents()!=1||(*m.begin()).getMessage().getNoteNumber()!=60)return 6;
+  m.clear();m.addEvent(juce::MidiMessage::noteOff(ch,60),2);e.process(m,0,true);if(!m.isEmpty())return 7;
+  m.clear();m.addEvent(juce::MidiMessage::noteOff(ch,61),3);e.process(m,0,true);if(m.getNumEvents()!=1||(*m.begin()).getMessage().getNoteNumber()!=60)return 8;
+  // Disabled scale is transparent to repeated note-on/off events.
+  m.clear();m.addEvent(juce::MidiMessage::noteOn(ch,60,(juce::uint8)100),0);m.addEvent(juce::MidiMessage::noteOn(ch,60,(juce::uint8)90),1);e.process(m,0,false);if(m.getNumEvents()!=2)return 9;
+  m.clear();m.addEvent(juce::MidiMessage::noteOff(ch,60),0);m.addEvent(juce::MidiMessage::noteOff(ch,60),1);e.process(m,0,false);if(m.getNumEvents()!=2)return 10;
+  m.clear();m.addEvent(juce::MidiMessage::noteOn(ch,61,(juce::uint8)100),0);e.process(m,16,false);m.clear();m.addEvent(juce::MidiMessage::allNotesOff(ch),0);e.process(m,0,true);if(e.merging!=0||m.getNumEvents()!=1)return 11;
+ }
  auto p=std::make_unique<MotionProcessor>();p->prepareToPlay(48000,64);p->outputFeelWord.store(1<<4);
  juce::AudioBuffer<float> a(1,64);m.clear();m.addEvent(juce::MidiMessage::noteOn(1,61,(juce::uint8)100),5);p->processBlock(a,m);bool on=false;for(auto event:m)on|=event.getMessage().isNoteOn()&&event.getMessage().getNoteNumber()==60&&event.samplePosition==5;if(!on)return 3;
  p->outputFeelWord.store(0);m.clear();m.addEvent(juce::MidiMessage::noteOff(1,61),6);p->processBlock(a,m);bool off=false;for(auto event:m)off|=event.getMessage().isNoteOff()&&event.getMessage().getNoteNumber()==60;if(!off)return 4;
