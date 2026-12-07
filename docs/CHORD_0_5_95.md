@@ -1,0 +1,2 @@
+# macOS installer QA
+Build unsigned PKG of ad-hoc signed AU and VST3 v0.5.91, install on an ephemeral runner and validate installed bundles. Commercial signing script is deliberately separate: invoke via bash with Developer ID Application and Installer identities, a configured notarytool keychain profile and RELEASE_VERSION matching the validated build. Requires accepted notarization, stapling and Gatekeeper assessment. Do not distribute unsigned QA as commercial release.
