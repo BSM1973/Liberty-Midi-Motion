@@ -1,0 +1,56 @@
+name: Validated Windows installer
+on:
+  push:
+    branches: [qa/v05103-packaging-preparation]
+    paths: ['.github/workflows/qa-validated-windows-package.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify source run and SHA
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $run = gh api repos/BSM1973/Liberty-Midi-Motion/actions/runs/48337400922 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.head_sha -ne 'd4f548b2a4588a0fb1a02eb5570eb598c7d3f28e') { throw 'Source CI not validated' }
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48337400922
+          name: Liberty-MIDI-Motion-VST3-Windows-x64
+          path: incoming/Liberty MIDI Motion.vst3
+      - name: Prepare installer compiler
+        shell: pwsh
+        run: |
+          if (!(Test-Path (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'))) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+      - name: Package existing binary
+        shell: pwsh
+        run: ./packaging/package-validated-windows.ps1 -ArtifactDirectory incoming -Version 0.5.102
+      - name: Verify installation and uninstall
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'installers/Liberty-MIDI-Motion-Windows-x64-v0.5.102.exe').Path
+          $p = Start-Process $exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Install failed' }
+          $relative = 'Contents\x86_64-win\Liberty MIDI Motion.vst3'
+          $bundle = Join-Path $env:CommonProgramFiles 'VST3\Liberty MIDI Motion.vst3'
+          if ((Get-FileHash (Join-Path $bundle $relative)).Hash -ne (Get-FileHash (Join-Path 'incoming/Liberty MIDI Motion.vst3' $relative)).Hash) { throw 'Installed binary differs' }
+          $uninstaller = Get-ChildItem (Join-Path $env:ProgramData 'Liberty Music Software\Liberty MIDI Motion') -Filter 'unins*.exe' | Select-Object -First 1
+          if (!$uninstaller) { throw 'Uninstaller missing' }
+          $p = Start-Process $uninstaller.FullName -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or (Test-Path (Join-Path $bundle $relative))) { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Liberty-MIDI-Motion-Windows-x64-v0.5.102-factory-presets
+          path: installers/
+          if-no-files-found: error
