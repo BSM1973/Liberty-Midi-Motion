@@ -93,6 +93,11 @@ public:
         if(isolatedDirectory==juce::File()){report+="Test directory required";return false;}
         open();
         const int initial=count();
+        // Verify the actual factory catalog before testing user storage.
+        if(initial!=100){report+="Factory preset count";return false;}
+        for(int i=0;i<initial;++i)for(int j=0;j<i;++j)
+            if(presetId(i)==presetId(j)||presetName(i)==presetName(j)||presetState(i)==presetState(j)){report+="Duplicate factory preset";return false;}
+
         MotionSnapshot sample;sample.outputFeel=3|(2<<4)|(12<<8);sample.values={20,40,60,80};sample.channel=5;sample.routes={20,-1,74,-1};sample.globals={-7,120,65,20};sample.globalRoutes={-1,199,-1,-1};sample.sync={true,13550,68,8};sample.maps[0]=PerformanceState::makeMap(2,32,96);sample.matrix[0]=PerformanceState::makeRoute(0,7,111,1);sample.matrix[3]=PerformanceState::makeRoute(0,90,12,2);sample.arp={true,7,3,2,55};sample.arp.swing=25;sample.arp.velocity=137;sample.arp.repeat=3;sample.arp.probability=83;sample.arp.accent=42;sample.arp.pattern=11;sample.arpBank[11].length=24;sample.arpBank[11].setStep(7,5);sample.arpBank[11].setDetail(7,37,142,65);juce::String::fromUTF8(u8"\u00c9lan").copyToUTF8(sample.arpBank[11].name.data(),sample.arpBank[11].name.size());
         capture=[sample]{return sample;};
         name.setText("QA isolated preset",false);saveUser();
@@ -131,6 +136,102 @@ public:
         entries={{"factory1","Init","Init",{}},{"factory2","Neon Cascade","Arpeggios",{{90,40,75,24}}},
                  {"factory3","Glass Steps","Bass Sequences",{{72,86,42,55}}},
                  {"factory4","Wide Motion","Performance",{{100,56,112,80}}}};
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=0; s.arp.octaves=1; s.arp.gate=35; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory5","Ascending Pulse","Arpeggios",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=1; s.arp.octaves=2; s.arp.gate=39; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory6","Descending Pulse","Arpeggios",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=3; s.arp.mode=2; s.arp.octaves=3; s.arp.gate=43; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory7","Pendulum Keys","Arpeggios",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=5; s.arp.mode=4; s.arp.octaves=1; s.arp.gate=47; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory8","Random Sparks","Arpeggios",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=0; s.arp.octaves=2; s.arp.gate=51; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory9","Octave Ladder","Arpeggios",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=7; s.arp.mode=5; s.arp.octaves=3; s.arp.gate=55; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory10","Triplet Flight","Arpeggios",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=3; s.arp.mode=6; s.arp.octaves=1; s.arp.gate=59; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory11","Chord Stabs","Arpeggios",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=2; s.arp.mode=8; s.arp.octaves=2; s.arp.gate=63; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory12","Slow Orbit","Arpeggios",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(4); s.seq.enabled=true; s.seq.rate=0; s.seq.swing=0; s.seq.direction=0; s.sanitize(); entries.push_back({"factory13","Sub Drive","Bass Sequences",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(5); s.seq.enabled=true; s.seq.rate=1; s.seq.swing=8; s.seq.direction=0; s.sanitize(); entries.push_back({"factory14","Acid Steps","Bass Sequences",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(6); s.seq.enabled=true; s.seq.rate=2; s.seq.swing=16; s.seq.direction=0; s.sanitize(); entries.push_back({"factory15","Broken Bass","Bass Sequences",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(7); s.seq.enabled=true; s.seq.rate=3; s.seq.swing=24; s.seq.direction=0; s.sanitize(); entries.push_back({"factory16","Octave Bass","Bass Sequences",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(8); s.seq.enabled=true; s.seq.rate=0; s.seq.swing=32; s.seq.direction=0; s.sanitize(); entries.push_back({"factory17","Syncopated Low","Bass Sequences",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(9); s.seq.enabled=true; s.seq.rate=1; s.seq.swing=12; s.seq.direction=0; s.sanitize(); entries.push_back({"factory18","Rolling Sub","Bass Sequences",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(10); s.seq.enabled=true; s.seq.rate=2; s.seq.swing=20; s.seq.direction=0; s.sanitize(); entries.push_back({"factory19","Minor Runner","Bass Sequences",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(11); s.seq.enabled=true; s.seq.rate=3; s.seq.swing=28; s.seq.direction=0; s.sanitize(); entries.push_back({"factory20","Bass Ratchets","Bass Sequences",s}); }
+        { MotionSnapshot s; s.chord={true,0,0,0,1,0,false}; s.sanitize(); entries.push_back({"factory21","Major Lift","Chord Progressions",s}); }
+        { MotionSnapshot s; s.chord={true,0,0,0,2,1,true}; s.sanitize(); entries.push_back({"factory22","Minor Drift","Chord Progressions",s}); }
+        { MotionSnapshot s; s.chord={true,0,0,0,3,2,false}; s.sanitize(); entries.push_back({"factory23","Jazz Walk","Chord Progressions",s}); }
+        { MotionSnapshot s; s.chord={true,0,0,0,4,3,true}; s.sanitize(); entries.push_back({"factory24","Open Cadence","Chord Progressions",s}); }
+        { MotionSnapshot s; s.chord={true,0,0,0,5,4,false}; s.sanitize(); entries.push_back({"factory25","Soul Changes","Chord Progressions",s}); }
+        { MotionSnapshot s; s.chord={true,0,0,0,6,5,true}; s.sanitize(); entries.push_back({"factory26","Folk Motion","Chord Progressions",s}); }
+        { MotionSnapshot s; s.chord={true,0,0,0,7,6,false}; s.sanitize(); entries.push_back({"factory27","Minor Resolve","Chord Progressions",s}); }
+        { MotionSnapshot s; s.chord={true,0,0,0,8,0,true}; s.sanitize(); entries.push_back({"factory28","Pop Cycle","Chord Progressions",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=0; s.arp.octaves=1; s.arp.gate=44; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory29","Slow Horizon","Cinematic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=1; s.arp.octaves=2; s.arp.gate=48; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory30","Tension Rise","Cinematic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=3; s.arp.mode=2; s.arp.octaves=3; s.arp.gate=52; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory31","Wide Suspense","Cinematic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=5; s.arp.mode=4; s.arp.octaves=1; s.arp.gate=56; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory32","Dark Pulse","Cinematic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=0; s.arp.octaves=2; s.arp.gate=60; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory33","Epic Steps","Cinematic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=7; s.arp.mode=5; s.arp.octaves=3; s.arp.gate=64; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory34","Distant Signal","Cinematic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=3; s.arp.mode=6; s.arp.octaves=1; s.arp.gate=68; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory35","Trailer Drive","Cinematic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=2; s.arp.mode=8; s.arp.octaves=2; s.arp.gate=72; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory36","Final Scene","Cinematic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=0; s.arp.octaves=2; s.arp.gate=47; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory37","Digital Pulse","Electronic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=1; s.arp.octaves=3; s.arp.gate=51; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory38","Circuit Steps","Electronic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=3; s.arp.mode=2; s.arp.octaves=1; s.arp.gate=55; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory39","Electro Swing","Electronic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=5; s.arp.mode=4; s.arp.octaves=2; s.arp.gate=59; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory40","Bit Cascade","Electronic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=0; s.arp.octaves=3; s.arp.gate=63; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory41","Neon Grid","Electronic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=7; s.arp.mode=5; s.arp.octaves=1; s.arp.gate=67; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory42","Machine Groove","Electronic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=3; s.arp.mode=6; s.arp.octaves=2; s.arp.gate=71; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory43","Voltage Run","Electronic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=2; s.arp.mode=8; s.arp.octaves=3; s.arp.gate=75; s.arp.swing=0; s.arp.probability=100; s.sanitize(); entries.push_back({"factory44","Electric Orbit","Electronic",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=0; s.arp.octaves=3; s.arp.gate=85; s.arp.swing=0; s.arp.probability=85; s.sanitize(); entries.push_back({"factory45","Soft Clouds","Ambient",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=1; s.arp.octaves=1; s.arp.gate=86; s.arp.swing=0; s.arp.probability=86; s.sanitize(); entries.push_back({"factory46","Floating Keys","Ambient",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=3; s.arp.mode=2; s.arp.octaves=2; s.arp.gate=87; s.arp.swing=0; s.arp.probability=87; s.sanitize(); entries.push_back({"factory47","Long Echo","Ambient",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=5; s.arp.mode=4; s.arp.octaves=3; s.arp.gate=88; s.arp.swing=0; s.arp.probability=88; s.sanitize(); entries.push_back({"factory48","Quiet Stars","Ambient",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=0; s.arp.octaves=1; s.arp.gate=89; s.arp.swing=0; s.arp.probability=89; s.sanitize(); entries.push_back({"factory49","Slow Bloom","Ambient",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=7; s.arp.mode=5; s.arp.octaves=2; s.arp.gate=90; s.arp.swing=0; s.arp.probability=90; s.sanitize(); entries.push_back({"factory50","Airy Motion","Ambient",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=3; s.arp.mode=6; s.arp.octaves=3; s.arp.gate=91; s.arp.swing=0; s.arp.probability=91; s.sanitize(); entries.push_back({"factory51","Dream Drift","Ambient",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=2; s.arp.mode=8; s.arp.octaves=1; s.arp.gate=92; s.arp.swing=0; s.arp.probability=92; s.sanitize(); entries.push_back({"factory52","Deep Space","Ambient",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(4); s.seq.enabled=true; s.seq.rate=0; s.seq.swing=0; s.seq.direction=0; s.sanitize(); entries.push_back({"factory53","Warehouse","Techno",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(5); s.seq.enabled=true; s.seq.rate=1; s.seq.swing=8; s.seq.direction=0; s.sanitize(); entries.push_back({"factory54","Peak Time","Techno",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(6); s.seq.enabled=true; s.seq.rate=2; s.seq.swing=16; s.seq.direction=0; s.sanitize(); entries.push_back({"factory55","Hypnotic Loop","Techno",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(7); s.seq.enabled=true; s.seq.rate=3; s.seq.swing=24; s.seq.direction=0; s.sanitize(); entries.push_back({"factory56","Hard Pulse","Techno",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(8); s.seq.enabled=true; s.seq.rate=0; s.seq.swing=32; s.seq.direction=0; s.sanitize(); entries.push_back({"factory57","Dub Steps","Techno",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(9); s.seq.enabled=true; s.seq.rate=1; s.seq.swing=12; s.seq.direction=0; s.sanitize(); entries.push_back({"factory58","Minimal Drive","Techno",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(10); s.seq.enabled=true; s.seq.rate=2; s.seq.swing=20; s.seq.direction=0; s.sanitize(); entries.push_back({"factory59","Industrial","Techno",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(11); s.seq.enabled=true; s.seq.rate=3; s.seq.swing=28; s.seq.direction=0; s.sanitize(); entries.push_back({"factory60","After Hours","Techno",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=0; s.arp.octaves=2; s.arp.gate=56; s.arp.swing=20; s.arp.probability=100; s.sanitize(); entries.push_back({"factory61","Classic Jack","House",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=1; s.arp.octaves=3; s.arp.gate=60; s.arp.swing=23; s.arp.probability=100; s.sanitize(); entries.push_back({"factory62","Deep Groove","House",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=3; s.arp.mode=2; s.arp.octaves=1; s.arp.gate=64; s.arp.swing=26; s.arp.probability=100; s.sanitize(); entries.push_back({"factory63","Garage Shuffle","House",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=5; s.arp.mode=4; s.arp.octaves=2; s.arp.gate=68; s.arp.swing=29; s.arp.probability=100; s.sanitize(); entries.push_back({"factory64","Disco Steps","House",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=4; s.arp.mode=0; s.arp.octaves=3; s.arp.gate=72; s.arp.swing=32; s.arp.probability=100; s.sanitize(); entries.push_back({"factory65","Piano Pulse","House",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=7; s.arp.mode=5; s.arp.octaves=1; s.arp.gate=76; s.arp.swing=35; s.arp.probability=100; s.sanitize(); entries.push_back({"factory66","French Touch","House",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=3; s.arp.mode=6; s.arp.octaves=2; s.arp.gate=80; s.arp.swing=38; s.arp.probability=100; s.sanitize(); entries.push_back({"factory67","Late Night","House",s}); }
+        { MotionSnapshot s; s.arp.enabled=true; s.arp.rate=2; s.arp.mode=8; s.arp.octaves=3; s.arp.gate=84; s.arp.swing=41; s.arp.probability=100; s.sanitize(); entries.push_back({"factory68","Soulful Jack","House",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(10); s.seq.enabled=true; s.seq.rate=0; s.seq.swing=0; s.seq.direction=0; s.sanitize(); entries.push_back({"factory69","Boom Bap","Hip-Hop",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(11); s.seq.enabled=true; s.seq.rate=1; s.seq.swing=8; s.seq.direction=0; s.sanitize(); entries.push_back({"factory70","Trap Rolls","Hip-Hop",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(12); s.seq.enabled=true; s.seq.rate=2; s.seq.swing=16; s.seq.direction=0; s.sanitize(); entries.push_back({"factory71","Lo Fi Keys","Hip-Hop",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(13); s.seq.enabled=true; s.seq.rate=3; s.seq.swing=24; s.seq.direction=0; s.sanitize(); entries.push_back({"factory72","Lazy Pocket","Hip-Hop",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(14); s.seq.enabled=true; s.seq.rate=0; s.seq.swing=32; s.seq.direction=0; s.sanitize(); entries.push_back({"factory73","West Coast","Hip-Hop",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(15); s.seq.enabled=true; s.seq.rate=1; s.seq.swing=12; s.seq.direction=0; s.sanitize(); entries.push_back({"factory74","Drill Steps","Hip-Hop",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(1); s.seq.enabled=true; s.seq.rate=2; s.seq.swing=20; s.seq.direction=0; s.sanitize(); entries.push_back({"factory75","Half Time","Hip-Hop",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(2); s.seq.enabled=true; s.seq.rate=3; s.seq.swing=28; s.seq.direction=0; s.sanitize(); entries.push_back({"factory76","Dusty Groove","Hip-Hop",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(13); s.seq.enabled=true; s.seq.rate=0; s.seq.swing=0; s.seq.direction=0; s.sanitize(); entries.push_back({"factory77","Odd Orbit","Experimental",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(14); s.seq.enabled=true; s.seq.rate=1; s.seq.swing=8; s.seq.direction=1; s.sanitize(); entries.push_back({"factory78","Broken Clock","Experimental",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(15); s.seq.enabled=true; s.seq.rate=2; s.seq.swing=16; s.seq.direction=2; s.sanitize(); entries.push_back({"factory79","Reverse Steps","Experimental",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(1); s.seq.enabled=true; s.seq.rate=3; s.seq.swing=24; s.seq.direction=3; s.sanitize(); entries.push_back({"factory80","Random Walk","Experimental",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(2); s.seq.enabled=true; s.seq.rate=0; s.seq.swing=32; s.seq.direction=0; s.sanitize(); entries.push_back({"factory81","Fractured Pulse","Experimental",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(3); s.seq.enabled=true; s.seq.rate=1; s.seq.swing=12; s.seq.direction=1; s.sanitize(); entries.push_back({"factory82","Glitch Rolls","Experimental",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(4); s.seq.enabled=true; s.seq.rate=2; s.seq.swing=20; s.seq.direction=2; s.sanitize(); entries.push_back({"factory83","Unstable Grid","Experimental",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(5); s.seq.enabled=true; s.seq.rate=3; s.seq.swing=28; s.seq.direction=3; s.sanitize(); entries.push_back({"factory84","Asymmetric","Experimental",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(1); s.seq.enabled=true; s.seq.rate=0; s.seq.swing=0; s.seq.direction=0; s.sanitize(); entries.push_back({"factory85","Seed Garden","Generative",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(2); s.seq.enabled=true; s.seq.rate=1; s.seq.swing=8; s.seq.direction=0; s.sanitize(); entries.push_back({"factory86","Evolving Steps","Generative",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(3); s.seq.enabled=true; s.seq.rate=2; s.seq.swing=16; s.seq.direction=0; s.sanitize(); entries.push_back({"factory87","Chance Motion","Generative",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(4); s.seq.enabled=true; s.seq.rate=3; s.seq.swing=24; s.seq.direction=0; s.sanitize(); entries.push_back({"factory88","Pattern Bloom","Generative",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(5); s.seq.enabled=true; s.seq.rate=0; s.seq.swing=32; s.seq.direction=0; s.sanitize(); entries.push_back({"factory89","Modular Drift","Generative",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(6); s.seq.enabled=true; s.seq.rate=1; s.seq.swing=12; s.seq.direction=0; s.sanitize(); entries.push_back({"factory90","Infinite Loop","Generative",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(7); s.seq.enabled=true; s.seq.rate=2; s.seq.swing=20; s.seq.direction=0; s.sanitize(); entries.push_back({"factory91","Branching Paths","Generative",s}); }
+        { MotionSnapshot s; s.seq=motionFactorySeq(8); s.seq.enabled=true; s.seq.rate=3; s.seq.swing=28; s.seq.direction=0; s.sanitize(); entries.push_back({"factory92","Probability Keys","Generative",s}); }
+        { MotionSnapshot s; s.globals={-12,100,90,0}; s.outputFeel=0; s.sanitize(); entries.push_back({"factory93","Tight Keys","Performance",s}); }
+        { MotionSnapshot s; s.globals={0,70,100,0}; s.outputFeel=0; s.sanitize(); entries.push_back({"factory94","Soft Touch","Performance",s}); }
+        { MotionSnapshot s; s.globals={0,130,100,0}; s.outputFeel=0; s.sanitize(); entries.push_back({"factory95","Wide Dynamics","Performance",s}); }
+        { MotionSnapshot s; s.globals={12,100,100,0}; s.outputFeel=0; s.sanitize(); entries.push_back({"factory96","Octave Lift","Performance",s}); }
+        { MotionSnapshot s; s.globals={-12,90,90,0}; s.outputFeel=0; s.sanitize(); entries.push_back({"factory97","Low Register","Performance",s}); }
+        { MotionSnapshot s; s.globals={0,100,25,0}; s.outputFeel=0; s.sanitize(); entries.push_back({"factory98","Short Stabs","Performance",s}); }
+        { MotionSnapshot s; s.globals={0,100,85,30}; s.outputFeel=0; s.sanitize(); entries.push_back({"factory99","Swing Touch","Performance",s}); }
+        { MotionSnapshot s; s.globals={0,85,95,8}; s.outputFeel=3072; s.sanitize(); entries.push_back({"factory100","Human Keys","Performance",s}); }
         categories.setModel(&categoryModel);
         categories.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff080e14));
         categories.selectRow(0);
