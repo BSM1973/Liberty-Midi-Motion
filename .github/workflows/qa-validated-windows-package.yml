@@ -25,7 +25,7 @@ jobs:
           github-token: ${{ github.token }}
           run-id: 48337400922
           name: Liberty-MIDI-Motion-VST3-Windows-x64
-          path: incoming/Liberty MIDI Motion.vst3
+          path: incoming
       - name: Prepare installer compiler
         shell: pwsh
         run: |
