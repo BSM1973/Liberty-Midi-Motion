@@ -1,7 +1,7 @@
 name: Fast Diagnostic
 on:
   push:
-    branches: [main]
+    branches: [main, qa/v05103-factory-presets-recovery]
   workflow_dispatch:
   schedule:
     - cron: '0 18-23 2 12 *'
